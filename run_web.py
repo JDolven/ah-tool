@@ -15,6 +15,8 @@ the environment:
                      snapshots of the auction houses and Blizzard's item vendor prices (ahtool/bnet.py). Off without.
   AHTOOL_BNET_REGION (eu), AHTOOL_BNET_RULESET (1 = PvP), AHTOOL_BNET_HOUSES ("Alliance=110,Horde=113,Neutral=116"),
   AHTOOL_BNET_REALM  (realm key of the snapshots; default the ruleset's name)
+  AHTOOL_BNET_PRICES factions whose snapshots also become prices ("<realm> <faction>", e.g. "PvP Alliance"):
+                     default all houses, "Alliance,Neutral" for some, "off" for none (bnet.feed_prices)
   AHTOOL_REALM_ALIASES  "Old key=Canonical key;..." - realm keys that are the same auction house (Auctionator's old
                      key, the game's realm name in logger prices). Pushed prices are stored under the canonical key,
                      and what is already stored under an alias is merged into it at start (sync.merge_realm_aliases)
@@ -41,7 +43,7 @@ def main():
                analytics_script=os.environ.get("AHTOOL_ANALYTICS_SCRIPT", "").strip(),
                analytics_id=os.environ.get("AHTOOL_ANALYTICS_ID", "").strip(),
                downloads_dir=os.environ.get("AHTOOL_DOWNLOADS", "").strip() or os.path.join(ROOT, "downloads"))
-    for k in ("client_id", "client_secret", "region", "ruleset", "houses", "realm"):
+    for k in ("client_id", "client_secret", "region", "ruleset", "houses", "realm", "prices"):
         v = os.environ.get("AHTOOL_BNET_" + k.upper(), "").strip()
         if v:
             cfg["bnet_" + k] = v

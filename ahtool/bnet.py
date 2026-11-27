@@ -15,9 +15,16 @@ What it does (a background thread, see start()):
   custom items are missing from the API and keep what the logger or the hotfix cache says.
 * Auction houses (dynamic-forever-<region>): an hourly snapshot of each configured house (items + commodities),
   summarised per item -> bnet_ah_snapshots / bnet_ah_items. No seller names: the API has none. These are kept apart
-  from your own scans (ah_scans) for now; compare() puts the newest snapshot next to your newest full scan.
+  from your own scans (ah_scans); compare() puts the newest snapshot next to your newest full scan.
+* Prices (web version only, feed_prices): every new snapshot also becomes price data of its house, the realm key
+  "<realm> <faction>" ("PvP Alliance") as Auctionator keys it: the lowest unit buyout per item as the current price
+  and that day's low/high, the units listed as available. It is stored as one more pusher (src_key BNET_SRC) through
+  sync.apply, so the normal merge rules hold - the newest observation is the current price, so a scan of your own
+  after the snapshot wins until the next one - and the PCs pull it like any other push. "bnet_prices" (environment
+  AHTOOL_BNET_PRICES) lists the factions to feed: default all configured houses, "off" for none.
 """
 import base64
+import email.utils
 import json
 import sys
 import threading
@@ -42,6 +49,10 @@ ITEM_PAGE = 1000              # the item search's largest page
 QUALITY = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
 SNAPSHOT_CHECK_S = 600        # look for a new house snapshot every 10 minutes (they change about hourly)
 KEEP_SNAPSHOTS = 72           # per house
+BNET_SRC = -2                 # src_key of Blizzard's prices on the web version (<= 0: counted as the owner's data)
+# sync.apply's pusher for them: an owner (its realms are listed), but "system" - it never moves the default realm and
+# is not a push from a PC (sync_push_ts, sync_keys)
+SOURCE = {"name": "Battle.net API", "owner": True, "key_id": BNET_SRC, "system": True}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bnet_items(id INTEGER PRIMARY KEY, name TEXT, quality INTEGER, sell INTEGER,
@@ -85,9 +96,23 @@ def settings(cfg):
     for f in houses:
         if f not in ("Alliance", "Horde", "Neutral"):
             raise BnetError("bnet_houses: faction must be Alliance, Horde or Neutral (got %r)" % f)
+    prices = cfg.get("bnet_prices")
+    if prices is None or (isinstance(prices, str) and prices.strip().lower() in ("", "1", "on", "yes", "true", "all")):
+        prices = sorted(houses)
+    elif isinstance(prices, str) and prices.strip().lower() in ("0", "off", "no", "false", "none"):
+        prices = []
+    else:
+        if isinstance(prices, str):  # "Alliance,Neutral" (environment variable)
+            prices = [p for p in prices.split(",")]
+        prices = sorted({str(p).strip() for p in prices if str(p).strip()})
+        for f in prices:
+            if f not in houses:
+                raise BnetError("bnet_prices: %r is not one of the houses (%s)" % (f, ", ".join(sorted(houses))))
     return {"client_id": cid, "client_secret": secret, "region": region, "host": API_HOSTS[region],
             "ruleset": ruleset, "houses": houses,
-            "realm": str(cfg.get("bnet_realm") or "").strip()}
+            "realm": str(cfg.get("bnet_realm") or "").strip(),
+            # prices only on the web version: the local app has none of the per-pusher tables (it pulls them)
+            "prices": prices if cfg.get("web") else []}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -325,6 +350,72 @@ def snapshot_houses(conn, cli, s, now=None):
     return stored
 
 
+# ---------------------------------------------------------------- snapshots as prices (web version)
+
+def price_key(realm, faction):
+    """The realm key a house's prices are stored under: Auctionator's "<realm> <faction>"."""
+    return ("%s %s" % (realm, faction))[:64]
+
+
+def observed_ts(last_modified, fallback):
+    """When Blizzard took the snapshot (its Last-Modified), never later than when it was fetched."""
+    try:
+        t = int(email.utils.parsedate_to_datetime(last_modified).timestamp())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return int(fallback)
+    return min(t, int(fallback)) if t > 0 else int(fallback)
+
+
+def _fed_key(house):
+    return "bnet_fed:%d" % house
+
+
+def feed_prices(conn, cfg, s):
+    """Web version: every snapshot not fed yet -> prices of its house through sync.apply (see the module doc).
+    Returns {realm key: snapshots fed}; empty when there was nothing new."""
+    if not s.get("prices"):
+        return {}
+    from . import sync
+    ensure_schema(conn)
+    sync.ensure_schema(conn)
+    aliases = (cfg or {}).get("realm_aliases") or {}
+    out = {}
+    for faction in s["prices"]:
+        house = s["houses"][faction]
+        r = conn.execute("SELECT value FROM main.meta WHERE key=?", (_fed_key(house),)).fetchone()
+        fed = int(r[0]) if r and str(r[0]).isdigit() else 0
+        snaps = conn.execute("SELECT id, ts, realm, last_modified FROM bnet_ah_snapshots WHERE house=? AND id>? "
+                             "ORDER BY ts, id", (house, fed)).fetchall()
+        for sid, ts, realm, lm in snaps:
+            obs = observed_ts(lm, ts)
+            day = (obs - sync.DAY_EPOCH_TS) // 86400
+            key = price_key(realm, faction)
+            canon = aliases.get(key, key)
+            # the price chart gets a point only where Blizzard's lowest price moved (the units listed change hourly)
+            prev = dict(conn.execute("SELECT item_id, price FROM main.price_current_src WHERE realm=? AND src_key=?",
+                                     (canon, BNET_SRC)))
+            current, daily, snapshots = [], [], []
+            for iid, qty, mn in conn.execute("SELECT item_id, qty, min_unit FROM bnet_ah_items WHERE snapshot_id=?",
+                                             (sid,)):
+                # what sync.apply accepts (one bad row would refuse the whole batch): a price per unit that fits,
+                # never a bid-only item without one
+                if not (isinstance(iid, int) and 0 < iid <= sync.INT32 and isinstance(mn, int)
+                        and 0 < mn <= sync.PRICE_MAX):
+                    continue
+                qty = qty if isinstance(qty, int) and 0 <= qty <= sync.QTY_MAX else None
+                current.append([key, iid, mn, qty, day, obs])
+                daily.append([key, iid, day, mn, mn, qty])
+                if prev.get(iid) != mn:
+                    snapshots.append([key, iid, obs, mn, qty])
+            if current:
+                sync.apply(conn, cfg, {"protocol": sync.PROTOCOL, "price_current": current, "price_daily": daily,
+                                       "snapshots": snapshots}, SOURCE)
+                out[canon] = out.get(canon, 0) + 1
+            with conn:
+                conn.execute("INSERT OR REPLACE INTO main.meta(key,value) VALUES(?,?)", (_fed_key(house), str(sid)))
+    return out
+
+
 # ---------------------------------------------------------------- compare with your own scans
 
 def compare(conn, faction="Alliance", realm=None, limit=50):
@@ -382,10 +473,13 @@ def compare(conn, faction="Alliance", realm=None, limit=50):
 
 # ---------------------------------------------------------------- background worker
 
-def run_once(conn, cli, s, items=True, houses=True):
+def run_once(conn, cli, s, items=True, houses=True, cfg=None):
     res = {}
     if houses and s["houses"]:
         res["snapshots"] = snapshot_houses(conn, cli, s)
+    if s.get("prices"):
+        # also snapshots stored before prices were fed (the first start after an update): oldest first
+        res["prices"] = feed_prices(conn, cfg, s)
     if items:
         res["items"] = refresh_items(conn, cli)
     # always: a static data rebuild (local) or an owner's static push (web version) replaces the items table
@@ -411,12 +505,15 @@ def start(cfg, connect, on_change=None):
                 conn = connect()
                 try:
                     do_items = time.time() >= next_items
-                    res = run_once(conn, cli, s, items=do_items)
+                    res = run_once(conn, cli, s, items=do_items, cfg=cfg)
                     if do_items:
                         next_items = time.time() + 6 * 3600
                         if res.get("items", {}).get("items"):
                             log("item data: %s, %d item(s) re-priced" % (res["items"], res.get("applied", 0)))
-                    if on_change and (res.get("snapshots") or res.get("applied")):
+                    if res.get("prices"):
+                        log("prices from the snapshots: %s" % ", ".join(
+                            "%s (%d)" % kv for kv in sorted(res["prices"].items())))
+                    if on_change and (res.get("snapshots") or res.get("applied") or res.get("prices")):
                         on_change(res)
                 finally:
                     conn.close()
@@ -428,7 +525,9 @@ def start(cfg, connect, on_change=None):
 
     t = threading.Thread(target=loop, name="bnet", daemon=True)
     t.start()
-    log("Battle.net API enabled (%s, ruleset %d, houses %s)" % (s["region"], s["ruleset"], s["houses"]))
+    log("Battle.net API enabled (%s, ruleset %d, houses %s%s)" % (
+        s["region"], s["ruleset"], s["houses"],
+        ", prices for %s" % ", ".join(s["prices"]) if s["prices"] else ""))
     return t
 
 

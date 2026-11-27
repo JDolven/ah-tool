@@ -1233,7 +1233,9 @@ def merge_realm_aliases(conn, aliases):
 def apply(conn, cfg, payload, source):
     """Apply one pushed batch atomically, merged with what other pushers sent.
 
-    source: {"name", "owner": bool, "key_id": int|None}. `cfg` (the live server config) gets the owner's settings.
+    source: {"name", "owner": bool, "key_id": int|None, "system": bool}. `cfg` (the live server config) gets the
+    owner's settings. A "system" source (the server's own Battle.net prices, bnet.SOURCE) is no PC: it never moves
+    the default realm and does not count as a push (sync_push_ts, sync_keys).
     Every row is validated first (types, ranges, nothing in the future); one bad row refuses the whole batch."""
     if not isinstance(payload, dict) or payload.get("protocol") != PROTOCOL:
         raise BadPayload("unsupported sync protocol - update the AH Tool on this PC")
@@ -1471,7 +1473,7 @@ def apply(conn, cfg, payload, source):
                         (int(time.time()), realm, realms.get(realm, 0), changed, src))
             if not owner:
                 cur.execute("DELETE FROM main.ingests WHERE src_key=? AND id<?", (src, cur.lastrowid))
-            if owner and realm:
+            if owner and realm and not source.get("system"):
                 # The web version's default realm follows the owner, never a contributor (analytics.get_realm), and
                 # only towards newer data: a batch that carries just an old key's history keeps the current realm.
                 was = cur.execute("SELECT value FROM main.meta WHERE key='sync_owner_realm'").fetchone()
@@ -1485,8 +1487,9 @@ def apply(conn, cfg, payload, source):
             if set(realms) - set(have):
                 _set_owner_realms(cur, set(have) | set(realms))
         now = int(time.time())
-        cur.execute("INSERT OR REPLACE INTO main.meta(key,value) VALUES('sync_push_ts',?)", (str(now),))
-        if source.get("key_id"):
+        if not source.get("system"):
+            cur.execute("INSERT OR REPLACE INTO main.meta(key,value) VALUES('sync_push_ts',?)", (str(now),))
+        if source.get("key_id") and not source.get("system"):
             cur.execute("UPDATE main.sync_keys SET last_push_ts=?, pushes=pushes+1 WHERE id=?", (now, source["key_id"]))
         conn.commit()
     except sqlite3.IntegrityError as e:
