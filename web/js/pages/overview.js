@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import {
   esc, money, num, pct, itemLink, dateLong, relTime, tsFmt, reasonBadge, discountBar,
   noData, errorState, skeletonTiles, skeletonRows, tile, emptyState, isNum,
-  sparkline, trendPctHtml, confBadge,
+  sparkline, trendPctHtml, confBadge, sourceTag,
 } from '../util.js';
 import { mountChart, chartBox, plainAxis, alpha } from '../charts.js';
 import { addShopCtl } from '../ui.js';
@@ -181,11 +181,13 @@ function renderStatus(box, s) {
       <div class="status-item">
         <span class="status-label">Last imported</span>
         <span class="status-value"><span class="dot ${fresh ? 'dot-ok' : 'dot-idle'}"></span>${relTime(s.last_ingest_ts)}</span>
-        <span class="status-sub">${tsFmt(s.last_ingest_ts)}</span>
+        <span class="status-sub">${tsFmt(s.last_ingest_ts)}${sourceTag(s.last_ingest_source)}</span>
+        ${s.last_ingest_source === 'ah' && isNum(s.last_player_ts) ? `<span class="status-sub">player scan ${relTime(s.last_player_ts)}</span>` : ''}
       </div>
       <div class="status-item">
         <span class="status-label">Priced items</span>
         <span class="status-value">${num(s.items_priced)}</span>
+        ${s.price_sources ? `<span class="status-sub">${num(s.price_sources.ah)}${sourceTag('ah')} · ${num(s.price_sources.player)}${sourceTag('player')}</span>` : ''}
       </div>
     </div>
     <div class="hint">

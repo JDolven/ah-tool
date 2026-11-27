@@ -9,6 +9,16 @@ export function searchText(v) {
   return s.replace(/[[\]]/g, ' ').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
 }
 
+// Where a current price comes from (web version): Blizzard's hourly auction house snapshot or a player's scan.
+export const SOURCE_TEXT = {
+  ah: 'From the auction house itself: the lowest buyout in Blizzard\'s hourly snapshot (Battle.net API)',
+  player: 'From a player\'s scan with AH Tool or Auctionator',
+};
+export function sourceTag(src) {
+  if (src !== 'ah' && src !== 'player') return '';
+  return ` <span class="tag-mini psrc-${src}" title="${esc(SOURCE_TEXT[src])}">${src === 'ah' ? 'AH' : 'Player'}</span>`;
+}
+
 export function esc(v) {
   if (v === null || v === undefined) return '';
   return String(v)

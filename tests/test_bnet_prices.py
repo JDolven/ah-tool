@@ -103,6 +103,19 @@ sync.apply(conn, cfg, {"protocol": sync.PROTOCOL,
 check(conn.execute("SELECT price FROM price_current WHERE realm='PvP Alliance' AND item_id=2589").fetchone()[0] == 420,
       "a newer own scan wins over the snapshot")
 
+# where each price comes from: 2589 the own scan just now, 2592 the snapshot
+analytics.invalidate()
+d = analytics.item_detail(conn, cfg, 2592, "PvP Alliance")["current"]
+check(d["source"] == "ah" and d["updated_at"] == now - 600, "item page: AH snapshot and when %s" % d)
+check(analytics.item_detail(conn, cfg, 2589, "PvP Alliance")["current"]["source"] == "player", "item page: player")
+rows = {r["id"]: r["source"] for r in analytics.search(conn, cfg, "", 50, "PvP Alliance")}
+check(rows == {2589: "player", 2592: "ah"}, "list rows carry the source %s" % rows)
+st = analytics.status(conn, cfg, "PvP Alliance")
+check(st["last_ingest_source"] == "player" and st["price_sources"] == {"ah": 1, "player": 1}
+      and st["last_player_ts"] >= now, "status: newest import, counts %s" % st["price_sources"])
+st = analytics.status(conn, cfg, "PvP Horde")
+check(st["last_ingest_source"] == "ah" and st["last_player_ts"] is None, "status: a house only Blizzard sees")
+
 # off: nothing is fed
 check(bnet.feed_prices(conn, cfg, dict(s, prices=[])) == {}, "prices off")
 conn.close()

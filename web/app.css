@@ -385,6 +385,7 @@ a.item:hover { text-decoration: underline; text-underline-offset: 3px; }
 .b-reagent { color: var(--up); background: color-mix(in srgb, var(--up) 13%, transparent); border-color: color-mix(in srgb, var(--up) 30%, transparent); }
 .tag-mini { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: var(--surface-3); color: var(--muted); vertical-align: 1px; white-space: nowrap; }
 .tag-mini.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
+.tag-mini.psrc-ah { color: var(--s1); background: color-mix(in srgb, var(--s1) 13%, transparent); }
 .warn-mark { color: var(--warn); font-weight: 700; margin-left: 2px; }
 .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; }
 .pill-up { color: var(--up); background: color-mix(in srgb, var(--up) 13%, transparent); }

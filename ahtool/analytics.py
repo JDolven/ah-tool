@@ -275,6 +275,11 @@ def _build_ctx(conn, realm, p):
         if r[1] is not None and r[1] > MAX_SANE_PRICE:
             continue
         ctx.cur[r[0]] = (r[1], r[2], r[3])
+    # Where each current price comes from - only the web version knows (the merged row's src_key; the local app's
+    # table has no such column): Blizzard's hourly snapshot (bnet.BNET_SRC) or a player's scan.
+    ctx.has_src = _has_column(conn, "price_current", "src_key")
+    ctx.ah_src = {r[0] for r in conn.execute("SELECT item_id FROM price_current WHERE realm=? AND src_key=?",
+                                             (realm, BNET_SRC))} if ctx.has_src else set()
     r = conn.execute("SELECT MAX(day) FROM price_daily WHERE realm=?", (realm,)).fetchone()
     latest = r[0] if r and r[0] is not None else None
     if latest is None and ctx.cur:
@@ -467,8 +472,11 @@ def _round(v, n=4):
 
 def status(conn, cfg=None, realm=None):
     ctx = _ctx(conn, cfg, realm)
-    r = conn.execute("SELECT ts, file_mtime FROM ingests WHERE realm=? ORDER BY id DESC LIMIT 1",
-                     (ctx.realm,)).fetchone()
+    has_src = _has_column(conn, "ingests", "src_key")
+    r = conn.execute("SELECT ts, file_mtime%s FROM ingests WHERE realm=? ORDER BY id DESC LIMIT 1"
+                     % (", src_key" if has_src else ""), (ctx.realm,)).fetchone()
+    scan = conn.execute("SELECT MAX(ts) FROM ingests WHERE realm=? AND (src_key IS NULL OR src_key<>?)",
+                        (ctx.realm, BNET_SRC)).fetchone() if has_src else None
     names = conn.execute("SELECT COUNT(*) FROM items WHERE name IS NOT NULL").fetchone()[0]
     recs = conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
     return {
@@ -476,6 +484,11 @@ def status(conn, cfg=None, realm=None):
         "realms": list_realms(conn),
         "last_ingest_ts": r[0] if r else None,
         "file_mtime": r[1] if r else None,
+        # web version only (None in the local app): "ah" / "player" for the newest import, the newest player push,
+        # and how many current prices come from each
+        "last_ingest_source": _src_name(r[2]) if r and has_src else None,
+        "last_player_ts": scan[0] if scan else None,
+        "price_sources": {"ah": len(ctx.ah_src), "player": len(ctx.cur) - len(ctx.ah_src)} if ctx.has_src else None,
         "items_priced": len(ctx.cur),
         "latest_day": ctx.latest_day,
         "latest_date": day_to_iso(ctx.latest_day),
@@ -488,6 +501,25 @@ def status(conn, cfg=None, realm=None):
 
 # ---------------------------------------------------------------- search
 
+BNET_SRC = -2  # bnet.BNET_SRC (not imported: bnet pulls in the HTTP client)
+
+
+def _has_column(conn, table, col):
+    return any(r[1] == col for r in conn.execute("PRAGMA table_info(%s)" % table))
+
+
+def price_source(ctx, iid):
+    """'ah' (Blizzard's auction house snapshot, Battle.net API), 'player' (a player's scan) or None (unknown: the
+    local app, or no current price)."""
+    if not ctx.has_src or iid not in ctx.cur:
+        return None
+    return "ah" if iid in ctx.ah_src else "player"
+
+
+def _src_name(src_key):
+    return "ah" if src_key == BNET_SRC else "player"
+
+
 def _row(ctx, iid):
     c = ctx.cur.get(iid)
     price, avail, last_day = c if c else (None, None, None)
@@ -497,6 +529,7 @@ def _row(ctx, iid):
         "baseline": _round(ctx.base.get(iid), 1),
         "discount": _round(_discount(ctx, iid)),
         "confidence": confidence(ctx, iid), "price_flag": ctx.flag.get(iid),
+        "source": price_source(ctx, iid),
     }
 
 
@@ -916,12 +949,15 @@ def item_detail(conn, cfg, item_id, realm=None):
                      "profession_id": pid, "count": cnt})
     post = conn.execute("SELECT ts, price, quantity FROM postings WHERE item_id=? ORDER BY ts DESC LIMIT 200",
                         (item_id,)).fetchall()
+    upd = conn.execute("SELECT updated_at FROM price_current WHERE realm=? AND item_id=?",
+                       (ctx.realm, item_id)).fetchone() if c else None
     return {
         "id": item_id, "name": it["name"] if it else None, "quality": it["quality"] if it else 1,
         "item_level": it["item_level"] if it else None, "class_id": it["class_id"] if it else None,
         "vendor_sell": it["vendor_sell"] if it else None, "vendor_buy": it["vendor_buy"] if it else None,
         "current": {"price": c[0] if c else None, "available": c[1] if c else None,
                     "last_date": day_to_iso(c[2]) if c else None, "stale": _is_stale(ctx, item_id),
+                    "source": price_source(ctx, item_id), "updated_at": upd[0] if upd else None,
                     "confidence": confidence(ctx, item_id), "price_flag": ctx.flag.get(item_id)},
         "stats": dict(_stats(ctx, item_id, p30), outlier_days=len(outl)),
         "history": [{"date": day_to_iso(h[0]), "low": h[1] if h[1] is not None else h[2], "high": h[2],

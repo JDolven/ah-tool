@@ -1,7 +1,7 @@
 import { api, WEB } from '../api.js';
 import {
   esc, money, num, pct, pctRaw, itemName, qClass, QUALITY_NAMES, wowheadLink, dateLong, dateShort,
-  tsFmt, discountBar, errorState, skeletonTiles, skeletonRows, emptyState, tile, isNum, itemLink,
+  tsFmt, sourceTag, discountBar, errorState, skeletonTiles, skeletonRows, emptyState, tile, isNum, itemLink,
   moneyText, diffClass, ttAttr, confBadge, flagChip, PRICE_FLAGS, CONF_TEXT,
 } from '../util.js';
 import { mountChart, chartBox, moneyAxis, plainAxis, alpha, destroyAll } from '../charts.js';
@@ -54,10 +54,10 @@ export async function render(ctx) {
         </div>
       </div>
       <div class="item-price">
-        <div class="item-price-label">Current price${cur.stale ? ' <span class="tag-mini warn" title="Not seen in the latest scans">stale</span>' : ''}${confBadge(cur.confidence, { showHigh: true })}</div>
+        <div class="item-price-label">Current price${cur.stale ? ' <span class="tag-mini warn" title="Not seen in the latest scans">stale</span>' : ''}${confBadge(cur.confidence, { showHigh: true })}${sourceTag(cur.source)}</div>
         <div class="item-price-val">${money(cur.price)}</div>
         ${cur.price_flag ? `<div class="item-price-flag">${flagChip(cur.price_flag)}</div>` : ''}
-        <div class="item-price-sub">${isNum(cur.available) ? `${num(cur.available)} pcs` : ''}${cur.last_date ? ` · seen ${dateLong(cur.last_date)}` : ''}</div>
+        <div class="item-price-sub">${isNum(cur.available) ? `${num(cur.available)} pcs` : ''}${isNum(cur.updated_at) ? ` · seen ${tsFmt(cur.updated_at)}` : cur.last_date ? ` · seen ${dateLong(cur.last_date)}` : ''}</div>
         <div class="item-actions">
           ${watchBtn({ id: it.id, name: it.name, quality: it.quality, price: cur.price, watch: it.watch || null }, { small: false })}
           ${it.watch ? `<span class="item-watch-note">${isNum(it.watch.max_price) ? `Alert at ≤ ${money(it.watch.max_price)}` : 'Alert on any deal'}${it.watch.enabled === 0 || it.watch.enabled === false ? ' · paused' : ''}</span>` : ''}
