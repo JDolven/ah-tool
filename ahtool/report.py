@@ -113,6 +113,8 @@ def _covered(scans, window):
     ts_all = [s["ts"] for s in scans]
     covered = 0
     for s in window:
+        if s.get("sales") is False:
+            continue  # a Blizzard snapshot that was never diffed (stored before sales were tracked) covers nothing
         i = ts_all.index(s["ts"])
         if i > 0 and s["ts"] - ts_all[i - 1] <= market.MAX_DIFF_GAP:
             covered += s["ts"] - ts_all[i - 1]

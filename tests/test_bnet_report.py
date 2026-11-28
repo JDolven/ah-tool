@@ -92,6 +92,7 @@ check(rep["window"]["scans"] == 3 and rep["window"]["first_ts"] == t0, "three sn
 t = rep["totals"]
 check(t["units_observed"] == 5 + 40 + 5 + 10 and t["gold_observed"] == 10 * 1000 + 50 * 30,
       "sold: 2 wool auctions, 50 linen %s" % t)
+check(rep["window"]["covered_s"] == 2 * 3600, "covered: only the two diffed pairs %s" % rep["window"]["covered_s"])
 check(rep["date_sources"] == {d: "bnet" for d in rep["dates"]}, "dates marked as Blizzard's %s" % rep["date_sources"])
 check(report.daily(conn, cfg, realm="PvP Horde")["window"] is None, "another house: no report from these")
 
