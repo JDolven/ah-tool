@@ -1,6 +1,7 @@
-// Market Report: one day at the auction house, summarised from AH Tool Logger full scans.
+// Market Report: one day at the auction house, summarised from AH Tool Logger full scans or, where it has them,
+// Blizzard's hourly auction house snapshots (Battle.net API; rep.source 'bnet').
 import { api } from '../api.js';
-import { esc, money, moneyText, num, pct, isNum, itemName, itemLink, qClass, ttAttr, dateLong, errorState, debounce, safeIconUrl } from '../util.js';
+import { esc, money, moneyText, num, pct, isNum, itemName, itemLink, qClass, ttAttr, dateLong, errorState, debounce, safeIconUrl, sourceTag } from '../util.js';
 import { noScans } from '../market.js';
 
 const FLAT = 0.005;
@@ -18,6 +19,8 @@ const dayHm = (ts) => {
 };
 const goldOnly = (c) => (isNum(c) ? `${num(Math.round(c / 10000))}g` : '–');
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+const BNET = (rep) => rep.source === 'bnet';
+const scans = (rep, n) => (BNET(rep) ? plural(n, 'snapshot', 'snapshots') : plural(n, 'full scan', 'full scans'));
 
 // Broken icons are removed (no inline onerror handler: the CSP forbids inline script).
 document.addEventListener('error', (e) => {
@@ -121,7 +124,7 @@ function listingsSvg(rep, width) {
 
 // ---------------------------------------------------------------- sections
 function barList(rows, valueOf, mainHtml, subHtml, cls) {
-  if (!rows.length) return '<p class="muted rp-none">No sales seen yet – needs two full scans less than 48 hours apart.</p>';
+  if (!rows.length) return '<p class="muted rp-none">No sales seen yet – needs two full scans (or two Blizzard snapshots) less than 48 hours apart.</p>';
   const max = Math.max(...rows.map(valueOf), 1);
   return `<ol class="rp-bars ${cls}">${rows.map((r) => `<li>
       ${itemCell(r)}
@@ -146,7 +149,7 @@ function summary(rep) {
     parts.push(s + '.');
   }
   if (rep.price_items) parts.push(`Prices split: ${plural(rep.cheaper, 'item', 'items')} got cheaper, ${num(rep.pricier)} pricier.`);
-  if (!parts.length) parts.push(`${num(rep.latest.auctions)} listings in the latest full scan.`);
+  if (!parts.length) parts.push(`${num(rep.latest.auctions)} listings in the latest ${BNET(rep) ? 'snapshot' : 'full scan'}.`);
   return parts.join(' ');
 }
 
@@ -176,11 +179,17 @@ function footer(rep) {
   const w = rep.window;
   const hours = w.covered_s / 3600;
   const priceText = rep.price_source === 'scans'
-    ? `Prices are listing prices: per item the typical (median) buyout per unit in each full scan, this day against the 24 hours before (${plural(w.prev_scans, 'scan', 'scans')}).`
-    : 'There were no full scans the day before, so price changes use Auctionator’s daily lowest price for this day against the day before.';
+    ? `Prices are listing prices: per item the typical (median) buyout per unit in each ${BNET(rep) ? 'snapshot' : 'full scan'}, this day against the 24 hours before (${scans(rep, w.prev_scans)}).`
+    : `There were no ${BNET(rep) ? 'snapshots' : 'full scans'} the day before, so price changes use the daily lowest price for this day against the day before.`;
+  const from = BNET(rep)
+    ? 'from Blizzard’s Battle.net API, which publishes the whole auction house about once an hour'
+    : 'taken with the AH Tool Logger addon';
+  const how = BNET(rep)
+    ? 'an auction that is gone before it could run out counts as bought (a cancel looks the same, and an auction posted and bought within the hour is never seen), a commodity listing with fewer units left as that many bought'
+    : 'an auction that is gone before it could run out counts as bought (a cancel looks the same)';
   return `<footer class="rp-foot">
-    <p>${plural(w.scans, 'full scan', 'full scans')} of the ${esc(rep.realm || '')} ${esc(rep.faction || '')} auction house, ${dayHm(w.first_ts)} to ${dayHm(w.end)}, taken with the AH Tool Logger addon.
-    Sales and gold traded are estimates, not recorded sales: an auction that is gone before it could run out counts as bought (a cancel looks the same), and the totals are scaled from the ${num(hours, 1)} hours the scan pairs cover to a full day.
+    <p>${scans(rep, w.scans)} of the ${esc(rep.realm || '')} ${BNET(rep) ? '' : esc(rep.faction || '')} auction house, ${dayHm(w.first_ts)} to ${dayHm(w.end)}, ${from}.
+    Sales and gold traded are estimates, not recorded sales: ${how}, and the totals are scaled from the ${num(hours, 1)} hours the ${BNET(rep) ? 'snapshot' : 'scan'} pairs cover to a full day.
     ${priceText} Only items with 10+ listed in both periods count towards price moves and groups.</p>
     <p class="rp-gen">AH Tool · generated ${dayHm(rep.generated_ts)}</p>
   </footer>`;
@@ -191,17 +200,17 @@ function reportHtml(rep) {
   const g = rep.gone;
   const tiles = [
     [num(rep.peak.auctions), `listings at the day’s peak, ${hm(rep.peak.ts)}`],
-    g ? [pct(g.pct), `of listings gone between ${hm(g.from_ts)} and ${hm(g.to_ts)}`] : [num(rep.latest.auctions), `listings in the latest scan, ${hm(rep.latest.ts)}`],
+    g ? [pct(g.pct), `of listings gone between ${hm(g.from_ts)} and ${hm(g.to_ts)}`] : [num(rep.latest.auctions), `listings in the latest ${BNET(rep) ? 'snapshot' : 'scan'}, ${hm(rep.latest.ts)}`],
     [goldOnly(t.gold_day), `changing hands a day in ${plural(t.items_sold, 'item', 'items')}, estimated`],
     [num(t.units_day), 'units sold a day, estimated'],
   ];
   return `<article class="rp">
     <div class="rp-top">
       <div><div class="rp-kicker">AH Tool · Daily</div><h2 class="rp-title">Market Report</h2></div>
-      <div class="rp-meta">${esc([rep.realm, rep.faction].filter(Boolean).join(' · '))}<br>${dateLong(rep.date)}</div>
+      <div class="rp-meta">${esc((BNET(rep) ? [rep.realm] : [rep.realm, rep.faction]).filter(Boolean).join(' · '))}${sourceTag(BNET(rep) ? 'ah' : 'player')}<br>${dateLong(rep.date)}</div>
     </div>
     <p class="rp-summary">${summary(rep)}</p>
-    ${rep.window.scans < 3 ? `<div class="callout rp-callout">Only ${plural(rep.window.scans, 'full scan', 'full scans')} in these 24 hours. Several full scans a day (one every 15 minutes is allowed) give a much better report.</div>` : ''}
+    ${rep.window.scans < 3 ? `<div class="callout rp-callout">Only ${scans(rep, rep.window.scans)} in these 24 hours. ${BNET(rep) ? 'Blizzard publishes one about every hour, so the next reports fill up by themselves.' : 'Several full scans a day (one every 15 minutes is allowed) give a much better report.'}</div>` : ''}
     <div class="rp-tiles">${tiles.map(([v, l]) => `<div class="rp-tile"><div class="rp-tile-v">${v}</div><div class="rp-tile-l">${l}</div></div>`).join('')}</div>
 
     <section><h3 class="rp-h">Listings through the day</h3><div class="rp-chart-box" id="rp-chart"></div></section>
@@ -236,7 +245,7 @@ export async function render(ctx) {
   offResize = null;
   el.innerHTML = `
     <header class="page-head rp-head">
-      <div><h1>Market Report</h1><p class="lead">A day at the auction house, summarised from your AH Tool Logger full scans.</p></div>
+      <div><h1>Market Report</h1><p class="lead">A day at the auction house, summarised from Blizzard’s hourly snapshots where there are any, else from AH Tool Logger full scans.</p></div>
       <div class="rp-nav" id="rp-nav"></div>
     </header>
     <div id="rp-body"><section class="card"><span class="skel skel-lg" style="width:40%"></span><span class="skel" style="width:80%"></span><span class="skel" style="width:65%"></span></section></div>`;
@@ -263,7 +272,7 @@ export async function render(ctx) {
   el.querySelector('#rp-nav').innerHTML = `
     <button class="btn btn-ghost" data-go="${esc(older || '')}" ${older ? '' : 'disabled'} aria-label="Previous day">‹</button>
     <label class="sr-only" for="rp-date">Report date</label>
-    <select id="rp-date" class="rp-select">${dates.map((d) => `<option value="${esc(d)}" ${d === rep.date ? 'selected' : ''}>${dateLong(d)}</option>`).join('')}</select>
+    <select id="rp-date" class="rp-select">${dates.map((d) => `<option value="${esc(d)}" ${d === rep.date ? 'selected' : ''}>${dateLong(d)}${(rep.date_sources || {})[d] === 'bnet' ? ' · AH' : ''}</option>`).join('')}</select>
     <button class="btn btn-ghost" data-go="${esc(newer || '')}" ${newer ? '' : 'disabled'} aria-label="Next day">›</button>
     <button class="btn" id="rp-print" title="Print or save as PDF">Print</button>`;
   el.querySelectorAll('#rp-nav [data-go]').forEach((b) => b.addEventListener('click', () => b.dataset.go && go(b.dataset.go)));

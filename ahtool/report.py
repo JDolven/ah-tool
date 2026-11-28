@@ -1,4 +1,5 @@
-"""Daily market report: one 24-hour window of the auction house, summarised (AH Tool Logger full scans).
+"""Daily market report: one 24-hour window of the auction house, summarised (AH Tool Logger full scans, or
+Blizzard's hourly snapshots from the Battle.net API, see bnet.py).
 
     daily(conn, cfg, date=None, realm=None) -> dict
 
@@ -12,6 +13,10 @@ earlier. The 24 hours before that are "the day before". Everything comes from da
 * prices vs the day before: per item the median of the per-scan median unit buyout (ah_scan_items) in each window.
   Without scans the day before, Auctionator's daily price (price_daily, low else high) of the two days is used.
 * group moves: median price change of the busy items per trade-goods group
+
+Source: Blizzard's snapshots of the realm's house (realm key "<realm> <faction>", as its prices are stored) for the
+dates they cover, else the full scans. One report never mixes the two: they are separate chains of diffs, so their
+sales would be counted twice. The snapshots' tables have the scans' shape (TABLES).
 """
 import datetime
 import re
@@ -19,7 +24,7 @@ import statistics
 import time
 from collections import defaultdict
 
-from . import analytics, market
+from . import analytics, bnet, market
 
 DAY_S = 86400
 TOP_N = 5
@@ -41,6 +46,37 @@ GROUPS = [
     ("parts", "Parts", 7, 1),
     ("consumables", "Consumables", 0, None),
 ]
+
+
+# the tables a report reads, per source: scans (ah_*) or Blizzard's snapshots (bnet_ah_*), the latter shaped as the first
+TABLES = {
+    "scans": {"items": "ah_scan_items", "sales": "ah_sales"},
+    "bnet": {"items": "(SELECT snapshot_id AS scan_id, item_id, auctions, qty, min_unit, median_unit, "
+                      "NULL AS sellers FROM bnet_ah_items)",
+             "sales": "(SELECT scan_id, prev_scan_id, ts, item_id, count, unit_price, kind FROM bnet_ah_sales)"},
+}
+
+
+def _bnet_scans(conn, cfg, realm):
+    """Blizzard's snapshots of the house whose prices are stored under `realm`, oldest first, as _scans() rows (ts:
+    when Blizzard took the snapshot)."""
+    if not realm:
+        return []
+    try:
+        rows = conn.execute("SELECT id, ts, auctions, faction, realm, last_modified, "
+                            "EXISTS (SELECT 1 FROM bnet_ah_sales WHERE scan_id=bnet_ah_snapshots.id) "
+                            "FROM bnet_ah_snapshots").fetchall()
+    except Exception:  # noqa - no Battle.net tables: never configured
+        return []
+    aliases = (cfg or {}).get("realm_aliases") or {}
+    out = []
+    for sid, ts, n, faction, r, lm, sales in rows:
+        key = bnet.price_key(r, faction)
+        if aliases.get(key, key) == realm:
+            out.append({"id": sid, "ts": bnet.observed_ts(lm, ts), "n": n, "faction": faction, "realm": realm,
+                        "sales": bool(sales)})
+    out.sort(key=lambda s: (s["ts"], s["id"]))
+    return out
 
 
 def _date(ts):
@@ -83,7 +119,7 @@ def _covered(scans, window):
     return covered
 
 
-def _sales(conn, scan_ids):
+def _sales(conn, scan_ids, T=TABLES["scans"]):
     """Sold auctions of the scan pairs ending in scan_ids -> (per item {sold, value}, sold auctions)."""
     if not scan_ids:
         return {}, 0
@@ -92,31 +128,31 @@ def _sales(conn, scan_ids):
     auctions = 0
     for iid, cnt, val, n in conn.execute(
             # TOTAL (float sum), not SUM: SUM raises "integer overflow" past 2^63 (sales may come from other players)
-            "SELECT item_id, TOTAL(count), TOTAL(count*unit_price), COUNT(*) FROM ah_sales "
-            "WHERE scan_id IN (%s) AND kind='sold' GROUP BY item_id" % marks, scan_ids):
+            "SELECT item_id, TOTAL(count), TOTAL(count*unit_price), COUNT(*) FROM %s "
+            "WHERE scan_id IN (%s) AND kind='sold' GROUP BY item_id" % (T["sales"], marks), scan_ids):
         per[iid]["sold"] = int(cnt or 0)
         per[iid]["value"] = int(round(val or 0))
         auctions += n
     return per, auctions
 
 
-def _scan_prices(conn, scan_ids):
+def _scan_prices(conn, scan_ids, T=TABLES["scans"]):
     """{item_id: (median of per-scan median unit, average listed qty, scans seen)} over scan_ids."""
     if not scan_ids:
         return {}
     marks = ",".join("?" * len(scan_ids))
     acc = defaultdict(lambda: ([], []))
     for iid, med, qty in conn.execute(
-            "SELECT item_id, median_unit, qty FROM ah_scan_items WHERE scan_id IN (%s)" % marks, scan_ids):
+            "SELECT item_id, median_unit, qty FROM %s WHERE scan_id IN (%s)" % (T["items"], marks), scan_ids):
         acc[iid][0].append(med)
         acc[iid][1].append(qty or 0)
     n = len(scan_ids)
     return {iid: (_median(meds), sum(qtys) / n, len(qtys)) for iid, (meds, qtys) in acc.items()}
 
 
-def _auctionator_prices(conn, day):
+def _auctionator_prices(conn, day, realm=None):
     """Fallback without scans the day before: Auctionator daily price -> {item_id: (price, available, 1)}."""
-    realm = analytics.get_realm(conn)
+    realm = realm or analytics.get_realm(conn)
     out = {}
     if not realm:
         return out
@@ -128,23 +164,25 @@ def _auctionator_prices(conn, day):
     return out
 
 
-def _gone(conn, win):
+def _gone(conn, win, T=TABLES["scans"], scans=()):
     """Share of the listings of the last-but-one scan that were gone in the last scan of the window."""
     if not win:
         return None
     last = win[-1]
     row = conn.execute("SELECT prev_scan_id, COUNT(*), SUM(kind='sold'), SUM(kind='expired'), SUM(kind='relisted') "
-                       "FROM ah_sales WHERE scan_id=? GROUP BY prev_scan_id", (last["id"],)).fetchone()
+                       "FROM %s WHERE scan_id=? GROUP BY prev_scan_id" % T["sales"], (last["id"],)).fetchone()
     if not row or not row[0]:
         return None
-    prev = conn.execute("SELECT ts, n FROM ah_scans WHERE id=?", (row[0],)).fetchone()
+    known = {s["id"]: (s["ts"], s["n"]) for s in scans}
+    prev = known.get(row[0]) or (conn.execute("SELECT ts, n FROM ah_scans WHERE id=?", (row[0],)).fetchone()
+                                 if T is TABLES["scans"] else None)
     if not prev or not prev[1]:
         return None
     return {"auctions": row[1], "of": prev[1], "pct": _r(row[1] / prev[1]), "from_ts": prev[0], "to_ts": last["ts"],
             "sold": row[2] or 0, "expired": row[3] or 0, "relisted": row[4] or 0}
 
 
-def _swing(conn, win, items):
+def _swing(conn, win, items, T=TABLES["scans"]):
     """Busy item with the biggest gap between its cheapest and dearest per-scan median price in the window."""
     if len(win) < 3:
         return None
@@ -153,8 +191,8 @@ def _swing(conn, win, items):
     marks = ",".join("?" * len(ids))
     per = defaultdict(list)
     for sid, iid, med, qty in conn.execute(
-            "SELECT scan_id, item_id, median_unit, qty FROM ah_scan_items WHERE scan_id IN (%s) AND median_unit>0 "
-            "AND qty>=?" % marks, ids + [BUSY_QTY]):
+            "SELECT scan_id, item_id, median_unit, qty FROM %s WHERE scan_id IN (%s) AND median_unit>0 "
+            "AND qty>=?" % (T["items"], marks), ids + [BUSY_QTY]):
         per[iid].append((med, ts_of[sid]))
     best = None
     for iid, pts in per.items():
@@ -173,20 +211,32 @@ def _swing(conn, win, items):
 
 def daily(conn, cfg, date=None, realm=None):
     market.ensure_schema(conn)
+    key = realm or analytics.get_realm(conn)  # the realm key the prices (and Blizzard's snapshots) are stored under
     realm = market._realm_filter(conn, realm)
     scans = _scans(conn, realm)
-    base = {"installed": market.addon_installed(cfg), "dates": [], "window": None}
-    if not scans:
+    if scans:
+        scans = [s for s in scans if s["faction"] == scans[-1]["faction"]]
+    bscans = _bnet_scans(conn, cfg, key)
+    base = {"installed": market.addon_installed(cfg), "dates": [], "date_sources": {}, "window": None}
+    if not scans and not bscans:
         return base
-    faction = scans[-1]["faction"]
-    scans = [s for s in scans if s["faction"] == faction]
-    dates = sorted({_date(s["ts"]) for s in scans}, reverse=True)
+    # a date is Blizzard's where its snapshots have sales (were diffed), else the scans' where there are any: the
+    # first snapshots, stored before sales were tracked, never hide a day of full scans
+    dates_of = {"scans": {_date(s["ts"]) for s in scans}, "bnet": {_date(s["ts"]) for s in bscans},
+                "bnet_sales": {_date(s["ts"]) for s in bscans if s["sales"]}}
+    dates = sorted(dates_of["scans"] | dates_of["bnet"], reverse=True)
     base["dates"] = dates
+    base["date_sources"] = {d: "bnet" if d in dates_of["bnet_sales"] or d not in dates_of["scans"] else "scans"
+                            for d in dates}
+    if date and date not in base["date_sources"]:
+        raise ValueError("no full scan on %s" % date)
+    source = base["date_sources"][date or dates[0]]
+    T = TABLES[source]
+    if source == "bnet":
+        scans = bscans
+    faction = scans[-1]["faction"]
     if date:
-        on_day = [s for s in scans if _date(s["ts"]) == date]
-        if not on_day:
-            raise ValueError("no full scan on %s" % date)
-        end = on_day[-1]["ts"]
+        end = [s for s in scans if _date(s["ts"]) == date][-1]["ts"]
     else:
         end = scans[-1]["ts"]
     start, prev_start = end - DAY_S, end - 2 * DAY_S
@@ -202,8 +252,8 @@ def daily(conn, cfg, date=None, realm=None):
     low = min(win, key=lambda s: s["n"])
 
     # ---- estimated sales
-    sales, sold_auctions = _sales(conn, win_ids)
-    psales, _ = _sales(conn, prev_ids)
+    sales, sold_auctions = _sales(conn, win_ids, T)
+    psales, _ = _sales(conn, prev_ids, T)
     covered, pcovered = _covered(scans, win), _covered(scans, prev)
     scale = DAY_S / covered if covered else None
     pscale = DAY_S / pcovered if pcovered else None
@@ -225,19 +275,19 @@ def daily(conn, cfg, date=None, realm=None):
     # ---- most listed (last scan of the window)
     most_listed = []
     for iid, qty, auctions, sellers, mn in conn.execute(
-            "SELECT item_id, qty, auctions, sellers, min_unit FROM ah_scan_items WHERE scan_id=? "
-            "ORDER BY qty DESC LIMIT ?", (win[-1]["id"], TOP_N)):
+            "SELECT item_id, qty, auctions, sellers, min_unit FROM %s WHERE scan_id=? "
+            "ORDER BY qty DESC LIMIT ?" % T["items"], (win[-1]["id"], TOP_N)):
         items.add(iid)
         most_listed.append({"item_id": iid, "qty": qty, "auctions": auctions, "sellers": sellers, "min_unit": mn})
 
     # ---- prices vs the day before
     if prev_ids:
         price_src = "scans"
-        cur_p, old_p = _scan_prices(conn, win_ids), _scan_prices(conn, prev_ids)
+        cur_p, old_p = _scan_prices(conn, win_ids, T), _scan_prices(conn, prev_ids, T)
     else:
         price_src = "auctionator"
         day = (datetime.date.fromtimestamp(end) - analytics.EPOCH).days
-        cur_p, old_p = _auctionator_prices(conn, day), _auctionator_prices(conn, day - 1)
+        cur_p, old_p = _auctionator_prices(conn, day, key), _auctionator_prices(conn, day - 1, key)
     changes = {}
     for iid, (p, q, _n) in cur_p.items():
         o = old_p.get(iid)
@@ -272,9 +322,9 @@ def daily(conn, cfg, date=None, realm=None):
             groups.append(g)
 
     # ---- highlights
-    swing = _swing(conn, win, items)
-    sold_all = conn.execute("SELECT SUM(kind='sold'), SUM(kind='expired') FROM ah_sales WHERE scan_id IN (%s)"
-                            % ",".join("?" * len(win_ids)), win_ids).fetchone() if win_ids else (0, 0)
+    swing = _swing(conn, win, items, T)
+    sold_all = conn.execute("SELECT SUM(kind='sold'), SUM(kind='expired') FROM %s WHERE scan_id IN (%s)"
+                            % (T["sales"], ",".join("?" * len(win_ids))), win_ids).fetchone() if win_ids else (0, 0)
     deal = None
     try:
         for d in analytics.deals(conn, cfg, reason="below_baseline", limit=50):
@@ -317,14 +367,14 @@ def daily(conn, cfg, date=None, realm=None):
     return {
         **base,
         "date": _date(end),
-        "realm": win[-1]["realm"], "faction": faction,
+        "realm": win[-1]["realm"], "faction": faction, "source": source,
         "window": {"start": start, "end": end, "scans": len(win), "prev_scans": len(prev),
                    "first_ts": win[0]["ts"], "covered_s": covered, "prev_covered_s": pcovered},
         "listings": listings,
         "peak": {"ts": peak["ts"], "auctions": peak["n"]},
         "low": {"ts": low["ts"], "auctions": low["n"]},
         "latest": {"ts": win[-1]["ts"], "auctions": win[-1]["n"]},
-        "gone": _gone(conn, win),
+        "gone": _gone(conn, win, T, scans),
         "totals": {"gold_day": int(round(gold_day)) if gold_day is not None else None,
                    "gold_observed": gold_obs, "units_day": int(round(units_obs * scale)) if scale else None,
                    "units_observed": units_obs, "sold_auctions": sold_auctions, "items_sold": len(sales),

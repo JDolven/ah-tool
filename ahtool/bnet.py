@@ -16,6 +16,11 @@ What it does (a background thread, see start()):
 * Auction houses (dynamic-forever-<region>): an hourly snapshot of each configured house (items + commodities),
   summarised per item -> bnet_ah_snapshots / bnet_ah_items. No seller names: the API has none. These are kept apart
   from your own scans (ah_scans); compare() puts the newest snapshot next to your newest full scan.
+* Sales (bnet_ah_sales): every auction carries a fixed id, so each snapshot is diffed against the previous one of
+  its house by id (bnet_ah_ids holds the previous one's auctions): an auction that is gone while it still had time
+  left counts as sold (a cancel looks the same), one that could have run out as expired, and a commodity listing with
+  fewer units left as that many sold. Only the market report reads them (report.py), never the activity pages, and
+  they are not synced: they stay on the machine that fetched them.
 * Prices (web version only, feed_prices): every new snapshot also becomes price data of its house, the realm key
   "<realm> <faction>" ("PvP Alliance") as Auctionator keys it: the lowest unit buyout per item as the current price
   and that day's low/high, the units listed as available. It is stored as one more pusher (src_key BNET_SRC) through
@@ -48,7 +53,7 @@ ITEM_MAX_AGE_S = 7 * 86400
 ITEM_PAGE = 1000              # the item search's largest page
 QUALITY = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
 SNAPSHOT_CHECK_S = 600        # look for a new house snapshot every 10 minutes (they change about hourly)
-KEEP_SNAPSHOTS = 72           # per house
+KEEP_SNAPSHOTS = 8 * 24       # per house: a week of market reports (each needs the day before too)
 BNET_SRC = -2                 # src_key of Blizzard's prices on the web version (<= 0: counted as the owner's data)
 # sync.apply's pusher for them: an owner (its realms are listed), but "system" - it never moves the default realm and
 # is not a push from a PC (sync_push_ts, sync_keys)
@@ -62,6 +67,12 @@ CREATE TABLE IF NOT EXISTS bnet_ah_snapshots(id INTEGER PRIMARY KEY AUTOINCREMEN
 CREATE INDEX IF NOT EXISTS idx_bnet_snap ON bnet_ah_snapshots(realm, faction, ts);
 CREATE TABLE IF NOT EXISTS bnet_ah_items(snapshot_id INTEGER, item_id INTEGER, auctions INTEGER, qty INTEGER,
     min_unit INTEGER, median_unit INTEGER, PRIMARY KEY(snapshot_id, item_id));
+CREATE TABLE IF NOT EXISTS bnet_ah_ids(house INTEGER, id INTEGER, item_id INTEGER, qty INTEGER, unit INTEGER,
+    time_left INTEGER, PRIMARY KEY(house, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS bnet_ah_ids_of(house INTEGER PRIMARY KEY, snapshot_id INTEGER, ts INTEGER);
+CREATE TABLE IF NOT EXISTS bnet_ah_sales(scan_id INTEGER, prev_scan_id INTEGER, ts INTEGER, item_id INTEGER,
+    count INTEGER, unit_price INTEGER, kind TEXT);
+CREATE INDEX IF NOT EXISTS idx_bnet_sales_scan ON bnet_ah_sales(scan_id);
 """
 
 
@@ -300,6 +311,53 @@ def summarise(auctions, commodities):
     return out
 
 
+def auction_ids(auctions, commodities):
+    """API auction lists -> {auction id: (item_id, qty, unit buyout or 0, time_left 1-4)}."""
+    out = {}
+    for a in auctions or ():
+        aid, iid, q = a.get("id"), (a.get("item") or {}).get("id"), int(a.get("quantity") or 1)
+        if isinstance(aid, int) and iid and q > 0:
+            b = a.get("buyout")
+            out[aid] = (iid, q, int(round(b / q)) if b else 0, TIME_LEFT.get(a.get("time_left"), 4))
+    for a in commodities or ():
+        aid, iid, q = a.get("id"), (a.get("item") or {}).get("id"), int(a.get("quantity") or 0)
+        if isinstance(aid, int) and iid and q > 0:
+            out[aid] = (iid, q, int(a.get("unit_price") or 0), TIME_LEFT.get(a.get("time_left"), 4))
+    return out
+
+
+def diff_auctions(prev, cur, gap):
+    """prev: [(id, item_id, qty, unit, time_left)] of the previous snapshot, cur: auction_ids() of this one, gap: seconds
+    between them -> [(item_id, count, unit_price, kind)], kind sold or expired (market.diff_scans' rules by id: no
+    seller names, so no "relisted")."""
+    from .market import TIME_LEFT_MIN
+    out = []
+    for aid, iid, qty, unit, tl in prev:
+        c = cur.get(aid)
+        if c is None:
+            gone = "expired" if unit <= 0 or gap >= TIME_LEFT_MIN.get(tl, 0) else "sold"
+            out.append((iid, qty, unit, gone))
+        elif c[1] < qty:  # part of a commodity listing was bought
+            out.append((iid, qty - c[1], unit, "sold"))
+    return out
+
+
+def _store_sales(conn, house, sid, obs, ids):
+    """Diff against the previous snapshot of the house and remember this one's auctions. -> sales stored."""
+    from .market import MAX_DIFF_GAP
+    prev = conn.execute("SELECT snapshot_id, ts FROM bnet_ah_ids_of WHERE house=?", (house,)).fetchone()
+    n = 0
+    if prev and 0 < obs - prev[1] <= MAX_DIFF_GAP:
+        sales = diff_auctions(conn.execute("SELECT id, item_id, qty, unit, time_left FROM bnet_ah_ids WHERE house=?",
+                                           (house,)), ids, obs - prev[1])
+        conn.executemany("INSERT INTO bnet_ah_sales VALUES(?,?,?,?,?,?,?)", [(sid, prev[0], obs) + s for s in sales])
+        n = len(sales)
+    conn.execute("DELETE FROM bnet_ah_ids WHERE house=?", (house,))
+    conn.executemany("INSERT INTO bnet_ah_ids VALUES(?,?,?,?,?,?)", [(house, a) + v for a, v in ids.items()])
+    conn.execute("INSERT OR REPLACE INTO bnet_ah_ids_of VALUES(?,?,?)", (house, sid, obs))
+    return n
+
+
 def realm_name(cli, s):
     if s["realm"]:
         return s["realm"]
@@ -314,11 +372,21 @@ def snapshot_houses(conn, cli, s, now=None):
     realm = realm_name(cli, s)
     stored = 0
     for faction, house in sorted(s["houses"].items()):
-        prev = conn.execute("SELECT last_modified FROM bnet_ah_snapshots WHERE house=? AND realm=? ORDER BY ts DESC "
-                            "LIMIT 1", (house, realm)).fetchone()
+        prev = conn.execute("SELECT last_modified, id, ts FROM bnet_ah_snapshots WHERE house=? AND realm=? "
+                            "ORDER BY ts DESC LIMIT 1", (house, realm)).fetchone()
+        # the auctions of the newest snapshot are not known yet (stored before sales were tracked): fetch it again
+        # so the next snapshot can be diffed against it, instead of waiting another hour
+        seeded = not prev or conn.execute("SELECT 1 FROM bnet_ah_ids_of WHERE house=?", (house,)).fetchone()
         base = "/data/wow/ruleset/%d/auctions/%d" % (s["ruleset"], house)
-        st, items, lm = cli.get(base, "dynamic", if_modified_since=prev[0] if prev else None)
+        st, items, lm = cli.get(base, "dynamic", if_modified_since=prev[0] if prev and seeded else None)
         if st == 304 or (prev and lm and lm == prev[0]):
+            if not seeded and st == 200 and isinstance(items, dict):
+                st2, comm, _ = cli.get(base + "/commodities", "dynamic")
+                ids = auction_ids(items.get("auctions"), (comm or {}).get("auctions") if st2 == 200 else None)
+                if ids:
+                    with conn:
+                        _store_sales(conn, house, prev[1], observed_ts(lm, prev[2]), ids)
+                    log("house %d: %d auctions of the newest snapshot remembered for the next one" % (house, len(ids)))
             continue
         if st != 200 or not isinstance(items, dict):
             log("house %d: HTTP %s" % (house, st))
@@ -339,14 +407,16 @@ def snapshot_houses(conn, cli, s, now=None):
             sid = cur.lastrowid
             conn.executemany("INSERT INTO bnet_ah_items VALUES(?,?,?,?,?,?)",
                              [(sid, iid) + v for iid, v in summ.items()])
+            n_sales = _store_sales(conn, house, sid, observed_ts(lm, ts), auction_ids(auctions, commodities))
             old = [r[0] for r in conn.execute("SELECT id FROM bnet_ah_snapshots WHERE house=? AND realm=? "
                                               "ORDER BY ts DESC LIMIT -1 OFFSET ?", (house, realm, KEEP_SNAPSHOTS))]
             for oid in old:
                 conn.execute("DELETE FROM bnet_ah_items WHERE snapshot_id=?", (oid,))
+                conn.execute("DELETE FROM bnet_ah_sales WHERE scan_id=?", (oid,))
                 conn.execute("DELETE FROM bnet_ah_snapshots WHERE id=?", (oid,))
         stored += 1
-        log("house %d (%s %s): %d auctions, %d items" % (house, realm, faction, len(auctions) + len(commodities),
-                                                          len(summ)))
+        log("house %d (%s %s): %d auctions, %d items, %d gone since the last snapshot"
+            % (house, realm, faction, len(auctions) + len(commodities), len(summ), n_sales))
     return stored
 
 
