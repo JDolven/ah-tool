@@ -317,7 +317,8 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
 - `leveling.plan_to_shopping(plan)` returns `[(spell_id, crafts)]` so the UI can add the whole plan to the shopping list.
 
 ## API additions (ANALYTICS wires the routes)
-- `GET /api/leveling/<prof_id>?start=&target=&mode=&recover=&sources=&known_only=` -> leveling.plan(...)
+- `GET /api/leveling/<prof_id>?start=&target=&mode=&recover=&sources=&known_only=&cooldowns=&min_confidence=` ->
+  leveling.plan(...). min_confidence low (default, every price) / medium / high: AH prices below it are not used
 - `POST /api/leveling/<prof_id>/to-shopping` (same query) -> it adds every step's crafts to shopping_list (adds to existing
   qty) and returns `{added: n}`
 - `GET /api/recipe/<spell_id>/trend`

@@ -212,7 +212,11 @@ def _leveling_args(qs):
         raise BadRequest("recover must be sell, vendor or none")
     if sources not in ("trainer", "all"):
         raise BadRequest("sources must be trainer or all")
+    min_conf = qs.get("min_confidence", "low")
+    if min_conf not in ("low", "medium", "high"):
+        raise BadRequest("min_confidence must be low, medium or high")
     return dict(start=num("start", 1), target=num("target", 300), mode=mode, recover=recover, sources=sources,
+                min_confidence=min_conf,
                 known_only=qs.get("known_only", "0").lower() in ("1", "true", "yes"),
                 cooldowns=qs.get("cooldowns", "0").lower() in ("1", "true", "yes"))
 

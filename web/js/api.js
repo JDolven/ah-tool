@@ -253,5 +253,6 @@ export function levelQuery(o) {
   for (const k of ['start', 'target', 'mode', 'recover', 'sources']) if (o[k] !== undefined && o[k] !== null && o[k] !== '') q.set(k, String(o[k]));
   q.set('known_only', o.known_only ? '1' : '0');
   if (o.cooldowns) q.set('cooldowns', '1');
+  if (o.min_confidence && o.min_confidence !== 'low') q.set('min_confidence', o.min_confidence);
   return q.toString();
 }

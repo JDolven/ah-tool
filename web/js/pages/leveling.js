@@ -22,7 +22,7 @@ const TRAINER = [
   { skill: 200, short: 'Artisan', text: 'Artisan – train at 200 (requires level 35)' },
   { skill: 225, short: 'Expert cap', text: 'Expert cap – Artisan needed to go past 225' },
 ];
-const DEFAULTS = { target: 300, mode: 'baseline', recover: 'sell', sources: 'trainer', known_only: false, cooldowns: false };
+const DEFAULTS = { target: 300, mode: 'baseline', recover: 'sell', sources: 'trainer', known_only: false, cooldowns: false, min_confidence: 'low' };
 
 function clampInt(v, lo, hi, dflt) {
   const n = Math.round(Number(v));
@@ -86,6 +86,7 @@ export async function render(ctx) {
     sources: query.sources === 'all' ? 'all' : 'trainer',
     known_only: query.known === '1' || query.known_only === '1',
     cooldowns: query.cd === '1',
+    min_confidence: ['medium', 'high'].includes(query.conf) ? query.conf : DEFAULTS.min_confidence,
   };
   st.start = clampInt(query.start, 1, SKILL_MAX - 1, defaultStart(st.prof));
 
@@ -96,10 +97,11 @@ export async function render(ctx) {
     if (st.sources !== DEFAULTS.sources) q.set('sources', st.sources);
     if (st.known_only) q.set('known', '1');
     if (st.cooldowns) q.set('cd', '1');
+    if (st.min_confidence !== DEFAULTS.min_confidence) q.set('conf', st.min_confidence);
     const h = `#/leveling?${q.toString()}`;
     if (location.hash !== h) history.replaceState(null, '', h);
   };
-  const apiOpts = () => ({ start: st.start, target: st.target, mode: st.mode, recover: st.recover, sources: st.sources, known_only: st.known_only, cooldowns: st.cooldowns });
+  const apiOpts = () => ({ start: st.start, target: st.target, mode: st.mode, recover: st.recover, sources: st.sources, known_only: st.known_only, cooldowns: st.cooldowns, min_confidence: st.min_confidence });
 
   // ---- form
   const seg = (group, opts) => `<div class="seg seg-sm" role="radiogroup" data-group="${group}">${opts
@@ -126,6 +128,7 @@ export async function render(ctx) {
     <div class="filter-row lv-row lv-opts">
       <div class="field field-auto"><span class="field-label">Prices</span>${seg('mode', [['baseline', 'Market price', 'Median of the last 14 days – stable'], ['current', 'Current price', 'Lowest price in the latest scan']])}</div>
       <div class="field field-auto"><span class="field-label">Recover cost by</span>${seg('recover', [['sell', 'Selling on AH', 'Sell crafted items on the AH (after the 5% cut). Vendor price when sale data is thin.'], ['vendor', 'Vendor', 'Sell crafted items to an NPC'], ['none', 'Nothing', 'Ignore the value of crafted items']])}</div>
+      <div class="field field-auto"><span class="field-label">Price confidence</span>${seg('min_confidence', [['low', 'All', 'Use every AH price, also thin or jumpy ones (marked in the plan)'], ['medium', 'Hide low', 'Leave out items with low-confidence prices: they are not bought, and crafted ones are vendored'], ['high', 'High only', 'Use only high-confidence AH prices (and vendor prices)']])}</div>
       <div class="field field-auto"><span class="field-label">Recipes</span>${seg('sources', [['trainer', 'Trainer only'], ['all', 'Incl. recipe drops', 'Also use recipes taught by items; their AH price is added once']])}</div>
       <label class="toggle" title="Only recipes you know (set under My Professions) or that the trainer teaches at your skill"><input type="checkbox" id="lv-known" ${st.known_only ? 'checked' : ''}><span class="toggle-ui"></span> Known recipes only</label>
       <label class="toggle" title="Also use recipes on a cooldown (Salt Shaker, transmutes, Mooncloth …). One craft per cooldown, so they can take days or weeks – the plan says how long."><input type="checkbox" id="lv-cd" ${st.cooldowns ? 'checked' : ''}><span class="toggle-ui"></span> Include cooldown crafts</label>

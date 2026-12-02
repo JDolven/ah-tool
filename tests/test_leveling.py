@@ -222,6 +222,33 @@ def test_unreachable_gap(conn):
     assert any("without skill colour" in w for w in pl["warnings"])
 
 
+def test_min_confidence(conn):
+    # Cloth's price is "medium", Bolt's "high": 40 -> 50 is pants (3 bolts + thread), bolts crafted from cloth
+    conf = {1001: "medium", 1002: "high"}
+    real = leveling._confidence
+    leveling._confidence = lambda ctx, iid: conf.get(iid, "low")
+    try:
+        base = P(conn, start=40, target=50)
+        assert base["min_confidence"] == "low" and base["steps"][0]["cost_each"] == 65
+        assert P(conn, start=40, target=50, min_confidence="medium")["steps"][0]["cost_each"] == 65
+        # high only: cloth is left out, so bolts are bought on the AH (50) instead of crafted
+        pl = P(conn, start=40, target=50, min_confidence="high")
+        bolt = [r for r in pl["steps"][0]["reagents"] if r["item_id"] == 1002][0]
+        assert bolt["source"] == "ah" and pl["steps"][0]["cost_each"] == 155, pl["steps"][0]
+        assert not pl["subcrafts"] and any("left out" in w for w in pl["warnings"]), pl["warnings"]
+        # bolts "medium" too: no way to make pants -> unreachable, the thread (vendor) is never left out
+        conf[1002] = "medium"
+        pl = P(conn, start=40, target=50, min_confidence="high")
+        assert pl["unreachable_from"] == 40 and not pl["steps"], pl
+        try:
+            P(conn, start=40, target=50, min_confidence="some")
+            raise AssertionError("bad min_confidence accepted")
+        except ValueError:
+            pass
+    finally:
+        leveling._confidence = real
+
+
 def test_edge_cases(conn):
     pl = P(conn, start=200, target=150)
     assert pl["steps"] == [] and pl["warnings"] and pl["totals"]["net"] == 0

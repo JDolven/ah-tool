@@ -1,7 +1,7 @@
 """Profession leveling planner (v4, see CONTRACT.md "Leveling planner").
 
     plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell",
-         sources="trainer", known_only=False, cooldowns=False) -> dict
+         sources="trainer", known_only=False, cooldowns=False, min_confidence="low") -> dict
     plan_to_shopping(plan) -> [(spell_id, crafts)]
 
 Model
@@ -285,9 +285,13 @@ def _backtrack(last, back):
 # ---------------------------------------------------------------- plan
 
 def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell", sources="trainer",
-         known_only=False, cooldowns=False):
+         known_only=False, cooldowns=False, min_confidence="low"):
     """cooldowns=True also uses recipes on a cooldown (Salt Shaker, transmutes, Mooncloth...) as steps and as
-    make-vs-buy sources; their steps and sub-crafts carry cooldown_h and a warning says how many days they take."""
+    make-vs-buy sources; their steps and sub-crafts carry cooldown_h and a warning says how many days they take.
+
+    min_confidence ("low" = everything, "medium", "high"): an AH price below it is not used. Such an item cannot be
+    bought (a recipe that needs it is left out unless the item can be crafted from reagents that pass), and a crafted
+    item is sold back at the vendor price instead. Vendor prices always pass."""
     try:
         prof_id = int(prof_id)
         start = int(start if start not in (None, "") else 1)
@@ -299,6 +303,10 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
     sources = sources or "trainer"
     known_only = _bool(known_only)
     cooldowns = _bool(cooldowns)
+    min_confidence = min_confidence or "low"
+    if min_confidence not in CONF_RANK:
+        raise ValueError("min_confidence must be 'low', 'medium' or 'high'")
+    max_rank = CONF_RANK[min_confidence]
     if prof_id not in analytics.PROFESSIONS:
         raise ValueError("unknown profession %r" % prof_id)
     if prof_id in GATHERING:
@@ -327,7 +335,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
 
     out = {"profession_id": prof_id, "profession": analytics.PROFESSIONS[prof_id][0],
            "start": start, "target": target, "mode": mode, "recover": recover,
-           "sources": sources, "known_only": known_only, "cooldowns": cooldowns,
+           "sources": sources, "known_only": known_only, "cooldowns": cooldowns, "min_confidence": min_confidence,
            "steps": [], "shopping": [], "subcrafts": [], "recipes_to_buy": [], "tools": [], "milestones": [],
            "totals": {"cost": 0, "recover": 0, "net": 0, "crafts": 0, "crafts_expected": 0, "recipes": 0},
            "warnings": [], "unreachable_from": None}
@@ -348,6 +356,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
     teaches = teaches_map(conn)
 
     buy_cache = {}
+    left_out = set()  # items whose AH price is below min_confidence
 
     def buy(iid):
         v = buy_cache.get(iid)
@@ -356,6 +365,9 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             if unit is not None and unit <= 0:
                 unit = None
             conf = "high" if src == "vendor" else (_confidence(ctx, iid) if unit is not None else "low")
+            if unit is not None and CONF_RANK.get(conf, 2) > max_rank:
+                left_out.add(iid)
+                unit = None
             v = buy_cache[iid] = (unit, src if unit is not None else "none", conf)
         return v
 
@@ -451,7 +463,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
         sp = _sell_price(ctx, r.created, mode)
         conf = _confidence(ctx, r.created) if sp else "low"
         ah = sp * (1 - cut) if sp else None
-        if ah is not None and conf != "low" and ah > r.vend_unit:
+        if ah is not None and conf != "low" and CONF_RANK.get(conf, 2) <= max_rank and ah > r.vend_unit:
             r.ah_unit, r.rec_conf, r.rec_src = ah, conf, "ah"
             r.recover = ah * r.num
         elif r.vend_unit:
@@ -858,6 +870,9 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
         warnings.append("%d more reagents exceed the listed AH quantity." % (len(depth) - 8))
     if worst_low:
         warnings.append("%d step(s) rely on low-confidence prices." % worst_low)
+    if left_out:
+        warnings.append("%d item(s) with %s price data left out: they are not bought, and crafted ones are vendored."
+                        % (len(left_out), "low" if max_rank == 1 else "medium or low"))
     if no_colour_in_range:
         warnings.append("%d recipe(s) without skill colour data (custom realm recipes) were ignored."
                         % no_colour_in_range)
