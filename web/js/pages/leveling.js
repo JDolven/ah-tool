@@ -1,6 +1,6 @@
 // Leveling Guide: cheapest route from a start skill to a target skill for one profession.
 // Inputs live in the hash query (#/leveling?prof=8&start=1&target=300...) so plans are linkable.
-import { api } from '../api.js';
+import { api, WEB } from '../api.js';
 import {
   esc, money, num, itemLink, skillRange, sourceLabel, errorState, skeletonRows, skeletonTiles,
   emptyState, tile, isNum, confBadge, flagChip, debounce,
@@ -39,6 +39,7 @@ export async function render(ctx) {
         <p class="lead">The cheapest route to your target skill. Each skill point picks the recipe with the lowest expected cost – orange and yellow recipes always give a point, after yellow the chance falls until the recipe turns grey. Crafted items are sold back (or vendored) to recover part of the cost.</p>
       </div>
       <div class="head-actions">
+        <button type="button" class="btn" id="lv-link" hidden title="Copy a link to this plan: whoever opens it gets the same settings, with the prices of that moment"><span aria-hidden="true">🔗</span> Copy link</button>
         <button type="button" class="btn" id="lv-print" disabled title="Open a printer-friendly guide you can print, save as PDF, download or copy as text"><span aria-hidden="true">⎙</span> Print / Share</button>
         <button type="button" class="btn btn-gold" id="lv-shop" disabled><span aria-hidden="true">＋</span> Add plan to Shopping List</button>
       </div>
@@ -48,8 +49,10 @@ export async function render(ctx) {
 
   let profs = [];
   let mine = new Map();
+  let status = null;
   try {
-    const [p, m] = await Promise.all([api.professions(), api.myProfessions().catch(() => [])]);
+    const [p, m, s] = await Promise.all([api.professions(), api.myProfessions().catch(() => []), api.status().catch(() => null)]);
+    status = s;
     if (!ctx.alive()) return;
     profs = (Array.isArray(p) ? p : []).filter((x) => x.recipe_count > 0 && !GATHERING.has(x.id)).sort((a, b) => a.name.localeCompare(b.name));
     mine = new Map((Array.isArray(m) ? m : []).map((x) => [x.profession_id, x.skill]));
@@ -90,7 +93,7 @@ export async function render(ctx) {
   };
   st.start = clampInt(query.start, 1, SKILL_MAX - 1, defaultStart(st.prof));
 
-  const writeHash = () => {
+  const hashQuery = () => {
     const q = new URLSearchParams({ prof: String(st.prof), start: String(st.start), target: String(st.target) });
     if (st.mode !== DEFAULTS.mode) q.set('mode', st.mode);
     if (st.recover !== DEFAULTS.recover) q.set('recover', st.recover);
@@ -98,9 +101,16 @@ export async function render(ctx) {
     if (st.known_only) q.set('known', '1');
     if (st.cooldowns) q.set('cd', '1');
     if (st.min_confidence !== DEFAULTS.min_confidence) q.set('conf', st.min_confidence);
-    const h = `#/leveling?${q.toString()}`;
+    return q.toString();
+  };
+  const writeHash = () => {
+    const h = `#/leveling?${hashQuery()}`;
     if (location.hash !== h) history.replaceState(null, '', h);
   };
+  // Shareable address: the web version's own (or, from the local app, the web version it syncs with - a localhost
+  // link means nothing to anyone else). No such address: no link button.
+  const shareBase = (status && status.share_url) || (WEB ? `${location.origin}${location.pathname.replace(/\/$/, '')}` : null);
+  const shareLink = () => (shareBase ? `${shareBase}/#/leveling?${hashQuery()}` : null);
   const apiOpts = () => ({ start: st.start, target: st.target, mode: st.mode, recover: st.recover, sources: st.sources, known_only: st.known_only, cooldowns: st.cooldowns, min_confidence: st.min_confidence });
 
   // ---- form
@@ -233,8 +243,18 @@ export async function render(ctx) {
       priceText: st.mode === 'current' ? 'cheapest price in the latest AH scan' : 'AH market price (14-day median)',
       recoverText: { sell: 'crafted items sold on the AH', vendor: 'crafted items vendored', none: 'crafted items not counted' }[plan.recover || st.recover] || '',
       fileName: `${pname.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${st.start}-${st.target}-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.html`,
+      link: shareLink(),
     });
     if (!ok) toast('<strong>Pop-up blocked</strong> – allow pop-ups for this page to open the guide.', 'err');
+  });
+
+  const linkBtn = el.querySelector('#lv-link');
+  linkBtn.hidden = !shareBase;
+  linkBtn.addEventListener('click', async () => {
+    const link = shareLink();
+    if (!link) return;
+    if (await copyText(link)) toast('<strong>Link copied</strong> – whoever opens it gets this plan with the prices of that moment.', 'ok');
+    else toast(`<strong>Could not copy</strong> – the link is:<br>${esc(link)}`, 'err', 12000);
   });
 
   shopBtn.addEventListener('click', async () => {
@@ -254,6 +274,26 @@ export async function render(ctx) {
   });
 
   await load();
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) { /* fall back below */ }
+  const t = document.createElement('textarea');
+  t.value = text;
+  t.setAttribute('readonly', '');
+  t.style.position = 'fixed';
+  t.style.opacity = '0';
+  document.body.appendChild(t);
+  t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  t.remove();
+  return ok;
 }
 
 // ---------------------------------------------------------------- output

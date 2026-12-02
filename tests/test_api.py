@@ -69,6 +69,15 @@ s = j("/api/status")
 check("status", s["realm"] == "PvP" and s["items_priced"] == 10 and s["latest_day"] == 2511
       and s["latest_date"] == "2026-11-16" and s["recipes_loaded"] == 4, s)
 
+sb = server.share_base
+check("share link: local app -> the web version it syncs with, no credentials or query",
+      sb({"sync_url": "https://u:p@ah.example.net/x/?a=1"}, False) == "https://ah.example.net/x"
+      and sb({"sync_url": "https://ah.example.net:8443"}, False) == "https://ah.example.net:8443", "")
+check("share link: web version -> its public address; nothing for http/localhost/none",
+      sb({"public_url": "https://ah.example.net/"}, True) == "https://ah.example.net"
+      and sb({"sync_url": "http://localhost:8642"}, False) is None and sb({}, False) is None
+      and sb({"sync_url": "https://ah.example.net"}, True) is None, "")
+check("status carries share_url", "share_url" in j("/api/status"), "")
 r = j("/api/items/search?q=linen")
 check("search name", [x["id"] for x in r][:2] == [2589, 2996] or {x["id"] for x in r} == {2589, 2996, 2576}, r)
 check("search id", j("/api/items/search?q=284712")[0]["id"] == 284712)

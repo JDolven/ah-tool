@@ -90,6 +90,7 @@ export function guideText(plan, meta) {
   if (unreach !== null) L.push(`(No priced recipe found from ${unreach} to ${target}.)`);
   L.push('');
   L.push(`Prices: ${meta.priceText} – they change with the market.`);
+  if (meta.link) L.push(`Live plan: ${meta.link}`);
   return L.join('\n');
 }
 
@@ -167,6 +168,7 @@ export function guideHtml(plan, meta) {
   <button class="main" id="b-print">Print / Save as PDF</button>
   <button id="b-dl">Download HTML</button>
   <button id="b-copy">Copy as text</button>
+  ${meta.link ? '<button id="b-link">Copy link</button>' : ''}
   <span class="msg" id="msg"></span>
 </div>
 <div class="page">
@@ -178,6 +180,7 @@ export function guideHtml(plan, meta) {
     <div><span>${profit ? 'Profit' : 'Net cost'}</span><b class="${profit ? 'profit' : ''}">${profit ? '+' + gold(-t.net) : gold(t.net)}</b></div>
     <div><span>Crafts</span><b>${n(t.crafts)}</b></div>
   </div>
+  ${meta.link ? `<p class="sub link">Live plan with today’s prices: <a href="${esc(meta.link)}">${esc(meta.link)}</a></p>` : ''}
   ${unreach !== null ? `<p class="warn"><b>The guide stops at skill ${unreach}</b> – no recipe with a known price from there to ${target}.</p>` : ''}
 
   <h2>Shopping list</h2>
@@ -207,11 +210,12 @@ function jsonScript(v) {
 
 /** Inline script for the downloaded copy only (opened from file:// it has no opener to wire its buttons).
  * The blob page shown from the app inherits the app's CSP, which blocks inline scripts, so it never gets one. */
-function guideScript(text, file) {
+function guideScript(text, file, link) {
   return `<script>
 (function(){
   var TEXT = ${jsonScript(text)};
   var FILE = ${jsonScript(file)};
+  var LINK = ${jsonScript(link || '')};
   var msg = document.getElementById('msg');
   function say(t){ msg.textContent = t; setTimeout(function(){ if (msg.textContent === t) msg.textContent = ''; }, 2500); }
   document.getElementById('b-print').onclick = function(){ window.print(); };
@@ -226,6 +230,11 @@ function guideScript(text, file) {
     function fallback(){ var t = document.createElement('textarea'); t.value = TEXT; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); say('Copied'); } catch (e) { say('Copy failed'); } t.remove(); }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(TEXT).then(function(){ say('Copied'); }, fallback); else fallback();
   };
+  var bl = document.getElementById('b-link');
+  if (bl) bl.onclick = function(){
+    function fallback(){ var t = document.createElement('textarea'); t.value = LINK; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); say('Link copied'); } catch (e) { say('Copy failed'); } t.remove(); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(LINK).then(function(){ say('Link copied'); }, fallback); else fallback();
+  };
 })();
 </script>
 `;
@@ -238,11 +247,11 @@ export function openGuide(plan, meta) {
   const w = window.open(url, '_blank');
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   // The blob page inherits the app's CSP (no inline script): it is same-origin, so wire its buttons from here.
-  if (w) w.addEventListener('load', () => wireGuide(w, guideText(plan, meta), meta.fileName));
+  if (w) w.addEventListener('load', () => wireGuide(w, guideText(plan, meta), meta.fileName, meta.link));
   return !!w;
 }
 
-function wireGuide(w, text, file) {
+function wireGuide(w, text, file, link) {
   const doc = w.document;
   const msg = doc.getElementById('msg');
   const btn = (id) => doc.getElementById(id);
@@ -252,20 +261,22 @@ function wireGuide(w, text, file) {
   btn('b-dl').onclick = () => {
     let html = '<!doctype html>\n' + doc.documentElement.outerHTML;
     const end = html.lastIndexOf('</body>');
-    const js = guideScript(text, file);
+    const js = guideScript(text, file, link);
     html = end < 0 ? html + js : html.slice(0, end) + js + html.slice(end);
     const a = doc.createElement('a');
     a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     a.download = file; doc.body.appendChild(a); a.click(); a.remove();
     say('Saved');
   };
-  btn('b-copy').onclick = () => {
+  const copy = (value, done) => {
     const fallback = () => {
-      const t = doc.createElement('textarea'); t.value = text; doc.body.appendChild(t); t.select();
-      try { doc.execCommand('copy'); say('Copied'); } catch (e) { say('Copy failed'); }
+      const t = doc.createElement('textarea'); t.value = value; doc.body.appendChild(t); t.select();
+      try { doc.execCommand('copy'); say(done); } catch (e) { say('Copy failed'); }
       t.remove();
     };
-    if (w.navigator.clipboard && w.navigator.clipboard.writeText) w.navigator.clipboard.writeText(text).then(() => say('Copied'), fallback);
+    if (w.navigator.clipboard && w.navigator.clipboard.writeText) w.navigator.clipboard.writeText(value).then(() => say(done), fallback);
     else fallback();
   };
+  btn('b-copy').onclick = () => copy(text, 'Copied');
+  if (btn('b-link') && link) btn('b-link').onclick = () => copy(link, 'Link copied');
 }

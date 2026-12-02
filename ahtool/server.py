@@ -221,6 +221,18 @@ def _leveling_args(qs):
                 cooldowns=qs.get("cooldowns", "0").lower() in ("1", "true", "yes"))
 
 
+def share_base(cfg, web):
+    """The address links to this app's pages can be shared with: the web version's own public address, or - from the
+    local app, whose localhost address means nothing to anyone else - the web version it syncs with. Scheme, host and
+    path only (never a user:password@ or a query). None when there is none."""
+    url = (cfg or {}).get("public_url" if web else "sync_url") or ""
+    u = urlsplit(str(url).strip())
+    if u.scheme != "https" or not u.hostname:
+        return None
+    host = u.hostname + (":%d" % u.port if u.port else "")
+    return "https://%s%s" % (host, u.path.rstrip("/"))
+
+
 def _leveling():
     try:
         from . import leveling
@@ -1057,6 +1069,7 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                 return userstate.get_settings(conn)
             if path == "/api/status":
                 st = A.status(conn, cfg, realm)
+                st["share_url"] = share_base(cfg, web)
                 if web:
                     st["web"] = True
                     st["logger"] = dict(st.get("logger") or {}, installed=True)
