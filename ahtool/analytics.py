@@ -9,6 +9,7 @@ import math
 import re
 import statistics
 import threading
+import time
 
 from . import market, userstate
 
@@ -924,6 +925,10 @@ def _stats(ctx, iid, prices):
     return s
 
 
+SNAP_DAYS = 8      # item_detail: price points of the last 8 days in full (the 7-day chart and the price it starts at)
+SNAP_MAX = 5000
+
+
 def item_detail(conn, cfg, item_id, realm=None):
     ctx = _ctx(conn, cfg, realm)
     item_id = int(item_id)
@@ -938,8 +943,16 @@ def item_detail(conn, cfg, item_id, realm=None):
                       if (h[1] if h[1] is not None else h[2]) is not None], ctx.p)
     outl = {d for d, _, o in cleaned if o}
     p30 = [p for d, p, o in cleaned if last is not None and d > last - 30 and not o]
-    snaps = conn.execute("SELECT ts, price, available FROM snapshots WHERE realm=? AND item_id=? "
-                         "ORDER BY ts DESC LIMIT 500", (ctx.realm, item_id)).fetchall()[::-1]
+    # price points: the last 500, or every one of the last SNAP_DAYS (the item page's 1- and 7-day charts; Blizzard's
+    # hourly snapshots add one only when the lowest price moved), plus the one before them (the price they start at)
+    q = "SELECT ts, price, available FROM snapshots WHERE realm=? AND item_id=? "
+    since = int(time.time()) - SNAP_DAYS * 86400
+    snaps = conn.execute(q + "AND ts>=? ORDER BY ts DESC LIMIT ?", (ctx.realm, item_id, since, SNAP_MAX)).fetchall()
+    if len(snaps) < 500:
+        snaps = conn.execute(q + "ORDER BY ts DESC LIMIT 500", (ctx.realm, item_id)).fetchall()
+    else:
+        snaps += conn.execute(q + "AND ts<? ORDER BY ts DESC LIMIT 1", (ctx.realm, item_id, since)).fetchall()
+    snaps = snaps[::-1]
     used = []
     for sid, sname, pid, cnt in conn.execute(
             "SELECT r.spell_id, COALESCE(ci.name, s.name), r.profession_id, rr.count FROM recipe_reagents rr "

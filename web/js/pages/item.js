@@ -80,7 +80,7 @@ export async function render(ctx) {
       <div class="card-head">
         <h2>Price history</h2>
         <div class="seg seg-sm" id="range">
-          ${[[30, '30d'], [90, '90d'], [0, 'All']].map(([v, l]) => `<button class="seg-btn ${range === v ? 'on' : ''}" data-range="${v}">${l}</button>`).join('')}
+          ${[[1, '1d'], [7, '7d'], [30, '30d'], [90, '90d'], [0, 'All']].map(([v, l]) => `<button class="seg-btn ${range === v ? 'on' : ''}" data-range="${v}">${l}</button>`).join('')}
         </div>
       </div>
       <div id="hist-box"></div>
@@ -191,7 +191,100 @@ function outlierCount(it) {
   return (it.history || []).filter((h) => h.outlier).length;
 }
 
+// 1 and 7 days: every price point (each scan, and Blizzard's hourly snapshot where the lowest price moved) on a time
+// axis, as a step line - a price holds until the next point. The daily history has only 1-7 points there.
+function renderPoints(el, it, days) {
+  const box = el.querySelector('#hist-box');
+  const now = Date.now() / 1000;
+  const from = now - days * 86400;
+  const all = (it.snapshots || []).filter((s) => isNum(s.price)).sort((a, b) => a.ts - b.ts);
+  const before = all.filter((s) => s.ts < from).pop();
+  const pts = all.filter((s) => s.ts >= from);
+  if (!pts.length && !before) {
+    box.innerHTML = emptyState(`No prices in the last ${days === 1 ? 'day' : `${days} days`}`, 'Each scan, and Blizzard’s hourly snapshot where it has one, adds a point.');
+    return;
+  }
+  // the price the window starts at, and the latest one carried on to now
+  const line = [...(before ? [{ ...before, ts: from, carried: true }] : []), ...pts];
+  const last = line[line.length - 1];
+  if (last.ts < now - 60) line.push({ ...last, ts: now, carried: true });
+  const baseline = (it.stats || {}).baseline;
+  box.innerHTML = `
+    <div class="legend">
+      <span class="lg"><i class="lg-line s1"></i>Lowest price</span>
+      ${isNum(baseline) ? '<span class="lg"><i class="lg-line base"></i>Market price</span>' : ''}
+      <span class="lg muted">${num(pts.length)} price ${pts.length === 1 ? 'point' : 'points'} – a price holds until the next one</span>
+    </div>
+    ${chartBox('hist-chart', 280, `Lowest price over the last ${days === 1 ? 'day' : `${days} days`}`)}
+    <div class="sub-chart-label">Available quantity</div>
+    ${chartBox('avail-chart', 90, 'Available quantity at each price point')}`;
+  const timeAxis = (c) => plainAxis(c, {
+    type: 'linear', min: from, max: now,
+    ticks: {
+      color: c.muted, maxRotation: 0, autoSkipPadding: 20, maxTicksLimit: days === 1 ? 7 : 8,
+      callback: (v) => (days === 1 ? tsFmt(v).slice(-5) : tsFmt(v).slice(0, 5)),
+    },
+  });
+  const xy = (k) => line.map((s) => ({ x: s.ts, y: isNum(s[k]) ? s[k] : null }));
+  mountChart(el.querySelector('#hist-chart'), (c) => ({
+    type: 'line',
+    data: {
+      datasets: [
+        {
+          label: 'Lowest',
+          data: xy('price'),
+          stepped: 'after',
+          borderColor: c.series[0],
+          backgroundColor: alpha(c.series[0], 0.12),
+          fill: 'origin',
+          borderWidth: 2,
+          pointRadius: line.map((s) => (s.carried || pts.length > 60 ? 0 : 2.5)),
+          pointHoverRadius: 5,
+          pointBackgroundColor: c.series[0],
+          pointBorderColor: c.surface,
+        },
+        ...(isNum(baseline)
+          ? [{ label: 'Market price', data: [{ x: from, y: baseline }, { x: now, y: baseline }], borderColor: c.muted,
+            borderWidth: 1, borderDash: [2, 3], pointRadius: 0, pointHoverRadius: 0, fill: false }]
+          : []),
+      ],
+    },
+    options: {
+      maintainAspectRatio: false,
+      parsing: false,
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          filter: (item) => item.datasetIndex === 0,
+          callbacks: {
+            title: (items) => (items.length ? tsFmt(items[0].parsed.x) : ''),
+            label: (ctx) => `Lowest: ${moneyText(ctx.parsed.y)}`,
+            afterBody: (items) => {
+              const s = items.length ? line[items[0].dataIndex] : null;
+              return s && isNum(s.available) ? `Available: ${num(s.available)}` : '';
+            },
+          },
+        },
+      },
+      scales: { x: timeAxis(c), y: moneyAxis(c, { beginAtZero: false }) },
+    },
+  }));
+  mountChart(el.querySelector('#avail-chart'), (c) => ({
+    type: 'line',
+    data: { datasets: [{ label: 'Available', data: xy('available'), stepped: 'after', borderColor: c.series[2] || c.muted,
+      backgroundColor: alpha(c.series[2] || c.muted, 0.15), fill: 'origin', borderWidth: 1.5, pointRadius: 0 }] },
+    options: {
+      maintainAspectRatio: false,
+      parsing: false,
+      plugins: { legend: { display: false }, tooltip: { enabled: false } },
+      scales: { x: { ...timeAxis(c), ticks: { display: false } }, y: plainAxis(c, { beginAtZero: true, ticks: { color: c.muted, maxTicksLimit: 3, callback: (v) => num(v) } }) },
+    },
+  }));
+}
+
 function renderHistory(el, it) {
+  if (range === 1 || range === 7) return renderPoints(el, it, range);
   const box = el.querySelector('#hist-box');
   let hist = (it.history || []).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
   if (range) hist = hist.slice(-range);
