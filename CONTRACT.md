@@ -140,7 +140,7 @@ Python API exported by DATA agent:
 `#/` Overview (dashboard), `#/deals` Deals, `#/professions` + `#/professions/<id>`, `#/item/<id>`,
 `#/stats` Statistics, `#/postings` My auctions. Format copper as `12g 34s 56c` with gold/silver/copper colors.
 Item quality colors: 0 #9d9d9d, 1 #ffffff/text, 2 #1eff00, 3 #0070dd, 4 #a335ee, 5 #ff8000.
-Links to `https://www.wowhead.com/classic/item=<id>` as secondary. Light + dark theme.
+Links to `https://www.wowhead.com/forever/item=<id>` as secondary (the Forever section has the classic items and the custom ones; /classic/ lacks the latter). Light + dark theme.
 
 ---
 # v2 features: My professions, Shopping list, Watchlist + notifications

@@ -128,7 +128,7 @@ export function itemLink(id, name, quality, extra = '') {
 }
 
 export function wowheadLink(id, label = 'Wowhead') {
-  return `<a class="ext" href="https://www.wowhead.com/classic/item=${encodeURIComponent(id)}" target="_blank" rel="noopener">${esc(label)} ↗</a>`;
+  return `<a class="ext" href="https://www.wowhead.com/forever/item=${encodeURIComponent(id)}" target="_blank" rel="noopener">${esc(label)} ↗</a>`;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
