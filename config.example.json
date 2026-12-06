@@ -2,6 +2,7 @@
   "savedvariables": "C:\\Path\\To\\World of Warcraft\\_forever_\\WTF\\Account\\YOURACCOUNT\\SavedVariables\\Auctionator.lua",
   "addons_dir": "C:\\Path\\To\\World of Warcraft\\_forever_\\Interface\\AddOns",
   "wago_build": "1.15.8.63829",
+  "wago_forever_build": "1.60.1.71309",
   "port": 8642,
   "ah_cut": 0.05,
   "deal_threshold": 0.25,

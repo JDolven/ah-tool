@@ -8,6 +8,7 @@ DEFAULTS = {
     "savedvariables": "",
     "addons_dir": "",
     "wago_build": "1.15.8.63829",
+    "wago_forever_build": "1.60.1.71309",  # recipe skill colours (SkillLineAbility); "" = Classic's from AtlasLoot
     "port": 8642,
     "ah_cut": 0.05,
     "deal_threshold": 0.25,

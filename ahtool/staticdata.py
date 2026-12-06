@@ -1,4 +1,5 @@
-"""Static data: items/spells (wago.tools CSV), recipes (AtlasLoot), vendor items, custom item names (client DBCache).
+"""Static data: items/spells (wago.tools CSV), recipes (AtlasLoot, skill colours from the Forever client's
+SkillLineAbility), vendor items, custom item names (client DBCache).
 
 Units: items.vendor_sell = SellPrice (per unit, copper); items.vendor_buy = BuyPrice / VendorStackCount
 (per unit, copper); items.stack = Stackable (max stack size).
@@ -39,17 +40,18 @@ def log(*a):
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # the largest DB2 CSV (ItemSparse) is far below this
 
 
-def _download(cfg, table):
+def _download(cfg, table, build=None):
     cache = cfg["cache_dir"]
     os.makedirs(cache, exist_ok=True)
-    dest = os.path.join(cache, "%s_%s.csv" % (table, cfg["wago_build"]))
+    build = build or cfg["wago_build"]
+    dest = os.path.join(cache, "%s_%s.csv" % (table, build))
     legacy = os.path.join(cache, "%s.csv" % table)
     if os.path.exists(dest) and os.path.getsize(dest) > 100:
         return dest
-    if os.path.exists(legacy) and os.path.getsize(legacy) > 1000:
+    if build == cfg["wago_build"] and os.path.exists(legacy) and os.path.getsize(legacy) > 1000:
         os.replace(legacy, dest)
         return dest
-    url = "https://wago.tools/db2/%s/csv?build=%s" % (table, cfg["wago_build"])
+    url = "https://wago.tools/db2/%s/csv?build=%s" % (table, build)
     log("downloading", url)
     req = urllib.request.Request(url, headers={"User-Agent": "ahtool/1.0"})
     tmp = dest + ".part"
@@ -187,6 +189,59 @@ def build_recipes(conn, cfg):
                      [(s, i, c) for s, d in reagents.items() for i, c in d.items()])
     conn.commit()
     log("recipes:", len(recipes), "reagent rows:", sum(len(d) for d in reagents.values()))
+    try:
+        apply_forever_colours(conn, cfg)
+    except Exception as ex:
+        log("Forever skill colours failed (keeping Classic's): %r" % (ex,))
+
+
+def forever_colours(mn, lo, hi, flo, fhi):
+    """(min, low, high) of a recipe on Forever, from the Classic ones (AtlasLoot) and the Forever client's
+    SkillLineAbility trivial ranks (flo = yellow, fhi = grey). Forever moved many recipes down (Bolt of Woolen Cloth
+    90/105 -> 70/85, Bolt of Silk Cloth 135/145 -> 110/120), often below the Classic learn level. The learn level
+    (orange) is the trainer's and is in no client table, so it is estimated: Classic's gap from learning to yellow,
+    below Forever's yellow - never above the Classic learn level, never below 1. A learn level of 1 stays 1 (AtlasLoot's
+    "unknown", see leveling.colour_ok). Forever values that make no sense (0, grey not above yellow): Classic's."""
+    if not flo or not fhi or flo <= 0 or fhi <= flo:
+        return mn, lo, hi
+    if mn and mn > 1:
+        mn = max(1, min(mn, flo - max(0, (lo or mn) - mn)))
+    return mn, flo, fhi
+
+
+def apply_forever_colours(conn, cfg):
+    """Recipe skill colours as the Forever client has them (wago.tools SkillLineAbility, cfg["wago_forever_build"];
+    empty = keep AtlasLoot's Classic ones). Returns the number of recipes changed."""
+    build = (cfg or {}).get("wago_forever_build")
+    if not build:
+        return 0
+    path = _download(cfg, "SkillLineAbility", build)
+    trivial = {}
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            sid = _int(r.get("Spell"))
+            if sid > 0:
+                trivial[sid] = (_int(r.get("TrivialSkillLineRankLow")), _int(r.get("TrivialSkillLineRankHigh")))
+    if not trivial:
+        raise ValueError("SkillLineAbility %s: no rows" % build)
+    rows = []
+    for sid, mn, lo, hi in conn.execute("SELECT spell_id, min_skill, low_skill, high_skill FROM recipes").fetchall():
+        t = trivial.get(sid)
+        if t:
+            new = forever_colours(mn, lo, hi, *t)
+            if new != (mn, lo, hi):
+                rows.append(new + (sid,))
+    conn.executemany("UPDATE recipes SET min_skill=?, low_skill=?, high_skill=? WHERE spell_id=?", rows)
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('recipe_colours', ?)", (build,))
+    conn.commit()
+    log("Forever skill colours (%s): %d recipes changed" % (build, len(rows)))
+    return len(rows)
+
+
+def colours_current(conn, cfg):
+    build = (cfg or {}).get("wago_forever_build") or ""
+    r = conn.execute("SELECT value FROM meta WHERE key='recipe_colours'").fetchone()
+    return (r[0] if r else "") == build
 
 
 def build_vendor_builtin(conn):
@@ -268,6 +323,13 @@ def ensure(conn, cfg, force=False):
                 rebuilt_items = rebuilt_items or table == "items"
             except Exception as ex:
                 log("%s build failed: %r" % (table, ex))
+    # Recipes built before Forever's skill colours were read (or from another Forever build): rebuilt, so the Classic
+    # values the colours are estimated from are AtlasLoot's again.
+    if _count(conn, "recipes") and not colours_current(conn, cfg):
+        try:
+            build_recipes(conn, cfg)
+        except Exception as ex:
+            log("recipes rebuild failed: %r" % (ex,))
     if rebuilt_items:  # custom items named from AH scans (logger) are not in the static data
         from . import market
         market.apply_names(conn)

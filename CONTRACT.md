@@ -32,6 +32,7 @@ config.json:
   "savedvariables": "C:\\Path\\To\\World of Warcraft\\_forever_\\WTF\\Account\\YOURACCOUNT\\SavedVariables\\Auctionator.lua",
   "addons_dir": "C:\\Path\\To\\World of Warcraft\\_forever_\\Interface\\AddOns",
   "wago_build": "1.15.8.63829",
+  "wago_forever_build": "1.60.1.71309",
   "port": 8642,
   "ah_cut": 0.05,
   "deal_threshold": 0.25,
@@ -59,6 +60,11 @@ config.json:
   `[spellID] = { createdItemID|nil, profID, minLvl, lowLvl, highLvl, { reagentIDs }, { counts }, numCreatedItems? },`
   profID: 1 First Aid, 2 Blacksmithing, 3 Leatherworking, 4 Alchemy, 5 Herbalism, 6 Cooking, 7 Mining, 8 Tailoring,
   9 Engineering, 10 Enchanting, 11 Fishing, 12 Skinning, 13 Poisons. (`name_no` is kept for compatibility and equals the English name.)
+- Recipe skill colours on Forever: `https://wago.tools/db2/SkillLineAbility/csv?build=<wago_forever_build>` (product
+  `wowf`): `TrivialSkillLineRankLow` = yellow, `TrivialSkillLineRankHigh` = grey, overriding AtlasLoot's Classic values
+  (Forever moved many recipes down: Bolt of Woolen Cloth 90/105 -> 70/85). The learn level (orange) is the trainer's,
+  in no client table (`MinSkillLineRank` is 1 for nearly all): estimated as Classic's learn-to-yellow gap below
+  Forever's yellow, never above the Classic learn level (`staticdata.forever_colours`). Empty = Classic colours.
 - Item names etc.: `https://wago.tools/db2/ItemSparse/csv?build=<wago_build>` (verified 200, ~8.5MB; columns include
   ID, Display_lang (name), OverallQualityID, SellPrice, BuyPrice, ItemLevel, VendorStackCount, MaxCount, Stackable…).
   Item class/subclass: `.../db2/Item/csv` (ClassID, SubclassID, IconFileDataID). Spell names: `.../db2/SpellName/csv`.
