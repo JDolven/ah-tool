@@ -1269,3 +1269,4 @@ button.sr-row { width: 100%; border: 0; background: transparent; text-align: lef
 .br-range input { width: 64px; }
 .br-lvl { min-width: 0; }
 .row-stale td { opacity: 0.6; }
+.dt td.nowrap { white-space: nowrap; }

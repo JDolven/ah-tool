@@ -42,11 +42,11 @@ export async function render(ctx) {
         </label>
         <label class="field">
           <span class="field-label">Category</span>
-          <select id="it-cls"><option value="">All</option></select>
+          <select id="it-cls" class="select-in"><option value="">All</option></select>
         </label>
         <label class="field">
           <span class="field-label">Quality</span>
-          <select id="it-qual"><option value="">Any</option>${QUALITIES.map(([v, l]) => `<option value="${v}" ${st.qual === String(v) ? 'selected' : ''}>${l} or better</option>`).join('')}</select>
+          <select id="it-qual" class="select-in"><option value="">Any</option>${QUALITIES.map(([v, l]) => `<option value="${v}" ${st.qual === String(v) ? 'selected' : ''}>${l} or better</option>`).join('')}</select>
         </label>
         <label class="field">
           <span class="field-label">Min. market price (gold)</span>
@@ -54,7 +54,7 @@ export async function render(ctx) {
         </label>
         <label class="field">
           <span class="field-label">Price confidence</span>
-          <select id="it-conf">
+          <select id="it-conf" class="select-in">
             <option value="all" ${st.conf === 'all' ? 'selected' : ''}>All</option>
             <option value="medium" ${st.conf === 'medium' ? 'selected' : ''}>Hide low</option>
             <option value="high" ${st.conf === 'high' ? 'selected' : ''}>High only</option>
@@ -181,7 +181,7 @@ function columns(getWatched) {
         r.stale ? ` <span class="tag-mini" title="Not seen in the latest scans – last seen ${esc(r.last_date || '?')}">unlisted</span>` : ''}`,
     },
     { key: 'class_name', label: 'Category', defaultDir: 'asc', hideMd: true, render: (r) => (r.class_name ? esc(r.class_name) : dash) },
-    { key: 'price', label: 'Price now', align: 'right', title: 'Lowest buyout per unit now', render: (r) => `${money(r.price)}${sourceTag(r.source)}` },
+    { key: 'price', label: 'Price now', align: 'right', cls: 'nowrap', title: 'Lowest buyout per unit now', render: (r) => `${money(r.price)}${sourceTag(r.source)}` },
     { key: 'baseline', label: 'Market price', align: 'right', title: 'Median daily lowest price of the 14 days before the latest scan', render: (r) => money(r.baseline) },
     { key: 'discount', label: 'Discount now', title: 'How far the price now is below market price (negative: above it)', render: (r) => discountBar(r.discount) },
     { key: 'change7', label: 'Change 7d', align: 'right', title: 'Mean daily price of the last 7 days against the 7 days before', render: (r) => signedPct(r.change7) },
