@@ -901,6 +901,54 @@ def deals(conn, cfg=None, threshold=None, min_value=0, reason="", realm=None, li
     return [d for d, _ in out[:limit]]
 
 
+# ---------------------------------------------------------------- items table
+
+def item_table(conn, cfg=None, realm=None, listed=True):
+    """Every item with a current AH price and the numbers to sort it by (the Items page). listed=True leaves out
+    items not seen in the last scans (stale). Prices are copper per unit; days count daily prices, outliers removed.
+
+    change7: the mean daily price of the last 7 days against the 7 days before (-0.1 = 10 % cheaper);
+    volatility: standard deviation / mean of the daily prices of the last 30 days (as on the item page)."""
+    from .browse import CLASSES  # browse imports this module
+    cls_names = {c: n for c, n, _s in CLASSES}
+    ctx = _ctx(conn, cfg, realm)
+    out = []
+    for iid, (price, avail, last_day) in ctx.cur.items():
+        if not price:
+            continue
+        stale = _is_stale(ctx, iid)
+        if listed and stale:
+            continue
+        it = ctx.items.get(iid) or {}
+        ser = [(d, v) for d, v, o in ctx.series.get(iid, ()) if not o]
+        p30 = p7 = prev7 = ()
+        if ser:
+            last = ser[-1][0]
+            p30 = [v for d, v in ser if d > last - 30]
+            p7 = [v for d, v in ser if d > last - 7]
+            prev7 = [v for d, v in ser if last - 14 < d <= last - 7]
+        avg7 = statistics.fmean(p7) if p7 else None
+        prev = statistics.fmean(prev7) if prev7 else None
+        base = ctx.base.get(iid)
+        out.append({
+            "item_id": iid, "name": _name(ctx, iid), "quality": _quality(ctx, iid),
+            "class_id": it.get("class_id"), "class_name": cls_names.get(it.get("class_id")),
+            "item_level": it.get("item_level"),
+            "price": price, "available": avail, "last_date": day_to_iso(last_day), "stale": stale,
+            "source": price_source(ctx, iid),
+            "baseline": _round(base, 1), "discount": _round(_discount(ctx, iid)),
+            "avg7": _round(avg7, 1), "change7": _round(avg7 / prev - 1) if avg7 and prev else None,
+            "min30": min(p30) if p30 else None, "max30": max(p30) if p30 else None,
+            "volatility": _round(_volatility(ctx, iid)),
+            "avail14": _round(ctx.avail14.get(iid), 1), "days_of_data": ctx.ndays.get(iid, 0),
+            "listed_value": price * avail if avail else None,
+            "vendor_sell": it.get("vendor_sell") or None,
+            "confidence": confidence(ctx, iid), "price_flag": ctx.flag.get(iid),
+        })
+    out.sort(key=lambda r: -(r["listed_value"] or 0))
+    return {"realm": ctx.realm, "latest_date": day_to_iso(ctx.latest_day), "items": out}
+
+
 # ---------------------------------------------------------------- item detail
 
 def _stats(ctx, iid, prices):

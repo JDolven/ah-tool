@@ -234,6 +234,7 @@ export const api = {
   // v5 – AH Tool Logger (full scans, sales, own auctions)
   itemMarket: (id, qty) => get(`/api/item/${enc(id)}/market${qty ? `?qty=${qty}` : ''}`),
   /** opts: {class, sub, slot, q, min_level, max_level, quality, listed, limit} */
+  itemTable: (listed = true) => get(`/api/items/table${listed ? '' : '?listed=0'}`),
   browse: (opts = {}) => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(opts)) {

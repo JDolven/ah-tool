@@ -1076,6 +1076,8 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                     r = conn.execute("SELECT value FROM main.meta WHERE key='sync_push_ts'").fetchone()
                     st["last_push_ts"] = int(r[0]) if r else None
                 return st
+            if path == "/api/items/table":
+                return A.item_table(conn, cfg, realm, qs.get("listed", "1") not in ("0", "false"))
             if path == "/api/items/search":
                 try:
                     limit = int(qs.get("limit", 50))

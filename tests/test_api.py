@@ -170,6 +170,22 @@ check("market movers", m["movers_down"][0]["id"] == 2453 and m["movers_down"][0]
       and m["most_valuable"][0]["id"] == 19019 and m["most_listed"][0]["id"] == 2589 and len(m["scan_days"]) >= 30)
 check("market quality", {q["quality"] for q in m["by_quality"]} == {1, 5})
 
+# items table: every live item with the numbers to sort by, the same as the item page has
+tb = j("/api/items/table")
+rows = {x["item_id"]: x for x in tb["items"]}
+check("items table: the live items", len(rows) == m["totals"]["items"] and 1206 not in rows, sorted(rows))
+stale_rows = {x["item_id"]: x for x in j("/api/items/table?listed=0")["items"]}
+check("items table: stale on request", stale_rows.get(1206, {}).get("stale") is True, sorted(stale_rows))
+bw = rows[2453]
+st = j("/api/item/2453")["stats"]
+check("items table row", bw["price"] == 600 and bw["baseline"] == 1000 and abs(bw["discount"] - 0.4) < 1e-9
+      and bw["min30"] == st["min30"] and bw["max30"] == st["max30"] and bw["volatility"] == st["volatility"]
+      and bw["days_of_data"] == 30 and bw["listed_value"] == 600 * bw["available"]
+      and bw["class_name"] == "Trade Goods" and bw["confidence"] in ("high", "medium", "low"), bw)
+check("items table change7", bw["change7"] is not None and bw["avg7"] is not None, bw)
+check("items table sorted by listed value", [x["listed_value"] or 0 for x in tb["items"]] ==
+      sorted((x["listed_value"] or 0 for x in tb["items"]), reverse=True), "")
+
 po = j("/api/postings")
 pp = {x["item_id"]: x for x in po}
 check("postings", pp[2453]["current_price"] == 600 and abs(pp[2453]["diff_pct"] - 50.0) < 1e-6

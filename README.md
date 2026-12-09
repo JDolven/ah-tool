@@ -54,6 +54,9 @@ In-game commands: `/ahtl` shows the logger status, `/ahtl scan` starts a full sc
 ## Pages
 - **Overview** – status, best deals now, most profitable crafts.
 - **Deals** – items below market price (median of the last 14 days), under vendor price, and cheap reagents.
+- **Items** (`#/items`) – every item with a current price in one table, sortable on any column: price, market price,
+  discount, 7-day change, volatility, 30-day low/high, quantity, listed value, vendor price. Filters for name, category,
+  quality, minimum market price and confidence; the sort and filters are kept in the address, so a view can be shared.
 - **Browse** – every item with an AH price in the Auction House categories (Weapon, Armor → Cloth → Chest, Trade
   Goods, Recipe …), with search, required level and quality filters, price, market price, quantity and vendor price.
   Custom Forever items get their category from AH Tool Logger (1.6), which records it with the sell price.

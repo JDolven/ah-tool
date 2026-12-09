@@ -136,6 +136,9 @@ Python API exported by DATA agent:
   (name = created item name or spell name)
 - `GET /api/deals?threshold=0.25&min_value=0&reason=` → `[{item_id,name,quality,price,baseline,discount,available,days_of_data,
    reasons:[..], vendor_profit, professions:[..], score}]`
+- `GET /api/items/table?listed=1` → `{realm, latest_date, items:[{item_id,name,quality,class_id,class_name,item_level,
+   price,available,last_date,stale,source,baseline,discount,avg7,change7,min30,max30,volatility,avail14,days_of_data,
+   listed_value,vendor_sell,confidence,price_flag}]}` – every item with a current price (`listed=0`: also stale ones)
 - `GET /api/stats/market` → `{totals:{items,listed_quantity,market_value}, by_quality:[{quality,count,value}],
    by_class:[{class_id,class_name,count,value}], movers_up:[item+trend7_pct], movers_down:[..], most_listed:[..],
    most_valuable:[..], scan_days:[{date,items}] }`
