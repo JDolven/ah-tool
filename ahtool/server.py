@@ -221,6 +221,20 @@ def _leveling_args(qs):
                 cooldowns=qs.get("cooldowns", "0").lower() in ("1", "true", "yes"))
 
 
+def forever_colours(conn, cfg):
+    """Web version: the recipes' skill colours as Forever has them (staticdata.apply_forever_colours), at startup and
+    after every push of static data - a local app from before it read them pushes AtlasLoot's Classic ones, and it
+    pushes again only when its own data changes. Idempotent; the SkillLineAbility CSV is downloaded once into
+    cfg["cache_dir"]. A failure (no network) is logged, not fatal: the recipes keep the colours they came with."""
+    from . import staticdata
+    try:
+        if conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]:
+            return staticdata.apply_forever_colours(conn, cfg)
+    except Exception as e:  # noqa - the push itself succeeded
+        print("Forever skill colours not applied: %r" % (e,), flush=True)
+    return 0
+
+
 def share_base(cfg, web):
     """The address links to this app's pages can be shared with: the web version's own public address, or - from the
     local app, whose localhost address means nothing to anyone else - the web version it syncs with. Scheme, host and
@@ -944,6 +958,8 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                         del raw
                         res = sync.apply(conn, cfg, payload, source)
                         del payload
+                        if (res.get("applied") or {}).get("static"):
+                            forever_colours(conn, cfg)
                     finally:
                         _PUSH_LOCK.release()
                 finally:

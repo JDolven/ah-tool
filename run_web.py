@@ -42,7 +42,8 @@ def main():
                trust_proxy=os.environ.get("AHTOOL_TRUST_PROXY", "").strip(),
                analytics_script=os.environ.get("AHTOOL_ANALYTICS_SCRIPT", "").strip(),
                analytics_id=os.environ.get("AHTOOL_ANALYTICS_ID", "").strip(),
-               downloads_dir=os.environ.get("AHTOOL_DOWNLOADS", "").strip() or os.path.join(ROOT, "downloads"))
+               downloads_dir=os.environ.get("AHTOOL_DOWNLOADS", "").strip() or os.path.join(ROOT, "downloads"),
+               cache_dir=os.environ.get("AHTOOL_CACHE", "").strip() or os.path.join(os.path.dirname(db_path), "cache"))
     for k in ("client_id", "client_secret", "region", "ruleset", "houses", "realm", "prices"):
         v = os.environ.get("AHTOOL_BNET_" + k.upper(), "").strip()
         if v:
@@ -77,6 +78,7 @@ def main():
               % (", ".join("%s (%d rows)" % kv for kv in sorted(merged["aliases"].items())), merged["changed"]),
               flush=True)
     n_keys = conn.execute("SELECT COUNT(*) FROM sync_keys WHERE revoked_at IS NULL").fetchone()[0]
+    server.forever_colours(conn, cfg)
     conn.close()
 
     host = os.environ.get("AHTOOL_HOST", "0.0.0.0")

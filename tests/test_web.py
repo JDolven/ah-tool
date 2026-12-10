@@ -104,9 +104,17 @@ code, res = x("GET", "/api/sync/state")
 check(code == 404, "sync is not reachable through the tunnel (%s)" % code)
 
 # ---------------------------------------------------------------- first push
+# the web version puts Forever's skill colours on the recipes it is pushed (the local app may push Classic's)
+wcfg.update(cache_dir=tempfile.mkdtemp(), wago_forever_build="9.9.9")
+with open(os.path.join(wcfg["cache_dir"], "SkillLineAbility_9.9.9.csv"), "w", encoding="utf-8") as f:
+    f.write("ID,SkillLine,Spell,MinSkillLineRank,TrivialSkillLineRankHigh,TrivialSkillLineRankLow\n"
+            "1,171,2329,1,60,40\n")
 res = sync.push(lconn, lcfg)
 check(res.get("static") and res.get("price_daily") and res.get("scans") == 2, "first push %s" % res)
 w = sqlite3.connect(web_path)
+SKILL = "SELECT min_skill, low_skill, high_skill FROM recipes WHERE spell_id=2329"
+check(tuple(w.execute(SKILL).fetchone()) == (1, 40, 60) and tuple(lconn.execute(SKILL).fetchone()) == (1, 55, 75),
+      "pushed recipes get Forever's skill colours on the server, the local app keeps its own")
 for t in ("items", "recipes", "recipe_reagents", "price_daily", "price_current", "snapshots",
           "ah_scan_items", "item_tooltip"):
     a = lconn.execute("SELECT COUNT(*) FROM %s" % t).fetchone()[0]
