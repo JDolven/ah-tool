@@ -460,6 +460,9 @@ def apply_sell(conn):
                      "WHERE id IN (SELECT id FROM item_sell) AND json_valid(data) AND "
                      "COALESCE(json_extract(data, '$.sell_price'), 0) IS NOT (SELECT s.price FROM item_sell s "
                      "WHERE s.id=item_tooltip.id)")
+        # ... except where Blizzard says no vendor buys the item (GetItemInfo still reports the table's price)
+        from . import bnet
+        changed += bnet.apply_unsellable(conn)
         return changed
     except Exception:  # table missing (logger never ingested)
         return 0

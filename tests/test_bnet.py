@@ -75,6 +75,14 @@ class Fake:
             lo = int(params["id"].strip("[,]"))
             res = [{"data": x} for x in self.CATALOGUE if x["id"] >= lo][:self.PAGE]
             return 200, {"results": res}, None
+        if path.startswith("/data/wow/item/"):
+            # the item page: a tooltip "Sell Price:" only where a vendor buys it (281657 here: none)
+            iid = int(path.rsplit("/", 1)[1])
+            x = next((x for x in self.CATALOGUE if x["id"] == iid), None)
+            if not x:
+                return 404, None, None
+            pv = {"item": {"id": iid}} if iid == 281657 else {"item": {"id": iid}, "sell_price": {"value": x["sell_price"]}}
+            return 200, dict(x, preview_item=pv), None
         if path == "/data/wow/ruleset/1":
             return 200, {"id": 1, "name": "PvP"}, None
         if path.endswith("/commodities"):
@@ -120,6 +128,30 @@ check(conn.execute("SELECT price FROM vendor_items WHERE item_id=2604").fetchone
 check(json.loads(conn.execute("SELECT data FROM item_tooltip WHERE id=2589").fetchone()[0])["sell_price"] == 7,
       "tooltip shows Blizzard's sell price")
 check(bnet.apply_items(conn) == 0, "applying again changes nothing")
+
+# items no vendor buys: the item page's tooltip has no sell price
+with conn:
+    conn.execute("INSERT OR REPLACE INTO item_tooltip(id, icon, data) VALUES(281657, 'x', '{\"id\":281657}')")
+    conn.execute("UPDATE price_current SET price=1000 WHERE item_id=281657")  # below its 4912: a "vendor deal"
+bnet.apply_items(conn)
+fake.calls.clear()
+sl = bnet.check_sellable(conn, fake, now=10 ** 6)
+asked = [c[0] for c in fake.calls]
+check(sl == {"asked": 3, "unsellable": 1} and asked[0] == "/data/wow/item/281657",
+      "sellability asked item by item, the would-be vendor deal (AH price below it) first %s %s" % (sl, asked))
+check(bnet.check_sellable(conn, fake, now=10 ** 6 + 60) == {"asked": 0, "unsellable": 0}, "not asked again soon")
+check(bnet.check_sellable(conn, fake, now=10 ** 6 + bnet.SELLABLE_MAX_AGE_S + 1)["asked"] == 3, "asked again monthly")
+bnet.apply_items(conn)
+check(conn.execute("SELECT vendor_sell FROM items WHERE id=281657").fetchone()[0] == 0
+      and "sell_price" not in json.loads(conn.execute("SELECT data FROM item_tooltip WHERE id=281657").fetchone()[0])
+      and conn.execute("SELECT vendor_sell FROM items WHERE id=2589").fetchone()[0] == 7,
+      "no vendor buys it: vendor price 0 and no Sell Price in the tooltip; the others keep theirs")
+with conn:
+    conn.execute("INSERT OR REPLACE INTO item_sell(id, price, ts) VALUES(281657, 4912, 1)")
+market.apply_sell(conn)
+check(conn.execute("SELECT vendor_sell FROM items WHERE id=281657").fetchone()[0] == 0,
+      "also over the game's own GetItemInfo price")
+check(bnet.apply_items(conn) == 0, "applying again changes nothing (also unsellable)")
 
 # ---------------------------------------------------------------- house snapshots
 s = bnet.settings({"bnet_client_id": "a", "bnet_client_secret": "b", "bnet_houses": {"Alliance": 110}})

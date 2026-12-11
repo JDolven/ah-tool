@@ -15,7 +15,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 import make_fixture_db  # noqa: E402
-from ahtool import analytics, db, keys, market, server, sync  # noqa: E402
+from ahtool import analytics, bnet, db, keys, market, server, sync  # noqa: E402
 
 fails = []
 
@@ -109,12 +109,22 @@ wcfg.update(cache_dir=tempfile.mkdtemp(), wago_forever_build="9.9.9")
 with open(os.path.join(wcfg["cache_dir"], "SkillLineAbility_9.9.9.csv"), "w", encoding="utf-8") as f:
     f.write("ID,SkillLine,Spell,MinSkillLineRank,TrivialSkillLineRankHigh,TrivialSkillLineRankLow\n"
             "1,171,2329,1,60,40\n")
+# ... and Blizzard's vendor prices over the pushed ones (a local client may not have seen a hotfix yet)
+_bc = db.connect(web_path)
+bnet.ensure_schema(_bc)
+with _bc:
+    _bc.execute("INSERT INTO bnet_items(id, name, quality, sell, buy, buy_qty, ts) VALUES(2996, 'Bolt of Linen Cloth', "
+                "1, 7, NULL, 1, 1)")
+_bc.close()
 res = sync.push(lconn, lcfg)
 check(res.get("static") and res.get("price_daily") and res.get("scans") == 2, "first push %s" % res)
 w = sqlite3.connect(web_path)
 SKILL = "SELECT min_skill, low_skill, high_skill FROM recipes WHERE spell_id=2329"
 check(tuple(w.execute(SKILL).fetchone()) == (1, 40, 60) and tuple(lconn.execute(SKILL).fetchone()) == (1, 55, 75),
       "pushed recipes get Forever's skill colours on the server, the local app keeps its own")
+check(w.execute("SELECT vendor_sell FROM items WHERE id=2996").fetchone()[0] == 7
+      and lconn.execute("SELECT vendor_sell FROM items WHERE id=2996").fetchone()[0] == 50,
+      "Blizzard's vendor price wins over the pushed one on the server")
 for t in ("items", "recipes", "recipe_reagents", "price_daily", "price_current", "snapshots",
           "ah_scan_items", "item_tooltip"):
     a = lconn.execute("SELECT COUNT(*) FROM %s" % t).fetchone()[0]

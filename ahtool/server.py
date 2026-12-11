@@ -221,6 +221,19 @@ def _leveling_args(qs):
                 cooldowns=qs.get("cooldowns", "0").lower() in ("1", "true", "yes"))
 
 
+def after_static(conn, cfg):
+    """Web version, after a push of static data (and at startup): what the server knows better than the local app
+    that pushed it - Forever's recipe skill colours, and Blizzard's vendor prices (bnet.apply_items; a local app's
+    may be from before a hotfix, e.g. Bottled Screams sold for 2g 50s until Dec 2026, 50s after). Failures are logged,
+    never fatal."""
+    forever_colours(conn, cfg)
+    from . import bnet
+    try:
+        bnet.apply_items(conn)
+    except Exception as e:  # noqa - the push itself succeeded
+        print("Blizzard item data not applied: %r" % (e,), flush=True)
+
+
 def forever_colours(conn, cfg):
     """Web version: the recipes' skill colours as Forever has them (staticdata.apply_forever_colours), at startup and
     after every push of static data - a local app from before it read them pushes AtlasLoot's Classic ones, and it
@@ -959,7 +972,7 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                         res = sync.apply(conn, cfg, payload, source)
                         del payload
                         if (res.get("applied") or {}).get("static"):
-                            forever_colours(conn, cfg)
+                            after_static(conn, cfg)
                     finally:
                         _PUSH_LOCK.release()
                 finally:

@@ -9,10 +9,17 @@ one ruleset), "bnet_realm" (realm key the snapshots are compared under; default 
 
 What it does (a background thread, see start()):
 * Item data (static-forever-<region>): the whole item catalogue through the item search (1000 items per request,
-  about 18 requests), refreshed weekly -> bnet_items: name, quality, vendor sell and buy price. Applied to
+  about 18 requests), refreshed daily -> bnet_items: name, quality, vendor sell and buy price. Applied to
   items.vendor_sell / vendor_buy where the game itself (AH Tool Logger, item_sell) has no price - the logger is what
   the client shows right now, the API is the fallback - and names custom Forever items the static data lacks. A few
-  custom items are missing from the API and keep what the logger or the hotfix cache says.
+  custom items are missing from the API and keep what the logger or the hotfix cache says. The web version has no
+  logger of its own: there Blizzard's prices win, also over the ones a local app pushes (server.after_static), which
+  may come from a client that has not seen a hotfix yet.
+  Some items have a sell price in the tables but no vendor buys them (Blinding Powder: 125 copper, refused): the
+  item's own page (/data/wow/item/<id>) then has no "Sell Price:" in its tooltip (preview_item.sell_price), while
+  the search still lists the table value. check_sellable asks about the items whose vendor price matters (on the
+  AH, in a recipe) a batch per round, re-asked monthly -> bnet_item_sellable; such an item's vendor price is 0,
+  over Blizzard's table value and over what the game's GetItemInfo reports (apply_unsellable).
 * Auction houses (dynamic-forever-<region>): an hourly snapshot of each configured house (items + commodities),
   summarised per item -> bnet_ah_snapshots / bnet_ah_items. No seller names: the API has none. These are kept apart
   from your own scans (ah_scans); compare() puts the newest snapshot next to your newest full scan.
@@ -49,9 +56,11 @@ RULESET_HOUSES = {1: {"Alliance": 110, "Horde": 113, "Neutral": 116},
                   15: {"Alliance": 123, "Horde": 124, "Neutral": 125}}
 DEFAULT_HOUSES = RULESET_HOUSES[1]
 TIME_LEFT = {"SHORT": 1, "MEDIUM": 2, "LONG": 3, "VERY_LONG": 4}
-ITEM_MAX_AGE_S = 7 * 86400
+ITEM_MAX_AGE_S = 86400  # Forever changes vendor prices by hotfix (Bottled Screams 2g 50s -> 50s, Dec 2026)
 ITEM_PAGE = 1000              # the item search's largest page
 QUALITY = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
+SELLABLE_BATCH = 300          # items asked about per round (one request each), see check_sellable
+SELLABLE_MAX_AGE_S = 30 * 86400
 SNAPSHOT_CHECK_S = 600        # look for a new house snapshot every 10 minutes (they change about hourly)
 KEEP_SNAPSHOTS = 8 * 24       # per house: a week of market reports (each needs the day before too)
 BNET_SRC = -2                 # src_key of Blizzard's prices on the web version (<= 0: counted as the owner's data)
@@ -62,6 +71,7 @@ SOURCE = {"name": "Battle.net API", "owner": True, "key_id": BNET_SRC, "system":
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bnet_items(id INTEGER PRIMARY KEY, name TEXT, quality INTEGER, sell INTEGER,
     buy INTEGER, buy_qty INTEGER, ts INTEGER);
+CREATE TABLE IF NOT EXISTS bnet_item_sellable(id INTEGER PRIMARY KEY, sellable INTEGER, ts INTEGER);
 CREATE TABLE IF NOT EXISTS bnet_ah_snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, realm TEXT,
     faction TEXT, house INTEGER, last_modified TEXT, auctions INTEGER, units INTEGER, items INTEGER);
 CREATE INDEX IF NOT EXISTS idx_bnet_snap ON bnet_ah_snapshots(realm, faction, ts);
@@ -234,6 +244,49 @@ def refresh_items(conn, cli, max_age_s=ITEM_MAX_AGE_S, now=None, force=False):
     return {"pages": pages, "items": len(rows)}
 
 
+def check_sellable(conn, cli, batch=SELLABLE_BATCH, max_age_s=SELLABLE_MAX_AGE_S, now=None):
+    """Ask Blizzard, item by item, whether a vendor buys it: the item page's tooltip (preview_item) has a sell price
+    only then. Only items with a vendor price that matters (an AH price, a recipe reagent or product) and not asked
+    in max_age_s; the ones that look like a vendor deal now (AH price below it) first. Returns
+    {"asked", "unsellable"}."""
+    ensure_schema(conn)
+    now = int(now or time.time())
+    ids = [r[0] for r in conn.execute(
+        "SELECT b.id FROM bnet_items b LEFT JOIN bnet_item_sellable s ON s.id=b.id "
+        "WHERE b.sell > 0 AND (s.ts IS NULL OR s.ts < ?) AND (b.id IN (SELECT item_id FROM price_current) "
+        "OR b.id IN (SELECT item_id FROM recipe_reagents) OR b.id IN (SELECT created_item_id FROM recipes)) "
+        "ORDER BY EXISTS(SELECT 1 FROM price_current p WHERE p.item_id=b.id AND p.price < b.sell) DESC, "
+        "s.ts IS NOT NULL, b.id LIMIT ?", (now - max_age_s, int(batch)))]
+    rows, bad = [], 0
+    for iid in ids:
+        st, d, _ = cli.get("/data/wow/item/%d" % iid, "static")
+        if st == 200 and isinstance(d, dict):
+            pv = d.get("preview_item")
+            ok = 1 if isinstance(pv, dict) and isinstance(pv.get("sell_price"), dict) else 0
+            bad += 1 - ok
+            rows.append((iid, ok, now))
+        elif st == 404:
+            rows.append((iid, None, now))  # not in the API (any more): asked again next month
+    if rows:
+        with conn:
+            conn.executemany("INSERT OR REPLACE INTO bnet_item_sellable(id, sellable, ts) VALUES(?,?,?)", rows)
+    return {"asked": len(rows), "unsellable": bad}
+
+
+def apply_unsellable(conn):
+    """Vendor price 0 (and no "Sell Price:" in the tooltip) for items no vendor buys (bnet_item_sellable), whatever
+    the tables or the game's GetItemInfo say. Returns the number of items changed. No table: nothing."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bnet_item_sellable'").fetchone():
+        return 0
+    before = conn.execute("SELECT total_changes()").fetchone()[0]
+    bad = "SELECT id FROM bnet_item_sellable WHERE sellable=0"
+    conn.execute("UPDATE items SET vendor_sell=0 WHERE id IN (%s) AND vendor_sell IS NOT 0" % bad)
+    changed = conn.execute("SELECT total_changes()").fetchone()[0] - before
+    conn.execute("UPDATE item_tooltip SET data=json_remove(data, '$.sell_price') WHERE id IN (%s) AND json_valid(data) "
+                 "AND json_extract(data, '$.sell_price') IS NOT NULL" % bad)
+    return changed
+
+
 def _int(v):
     try:
         n = int(v)
@@ -275,6 +328,7 @@ def apply_items(conn):
                      "WHERE id IN (SELECT id FROM bnet_items WHERE sell IS NOT NULL) %s AND "
                      "json_valid(data) AND COALESCE(json_extract(data, '$.sell_price'), 0) IS NOT "
                      "(SELECT b.sell FROM bnet_items b WHERE b.id=item_tooltip.id)" % skip)
+        changed += apply_unsellable(conn)
         conn.commit()
         return changed
     except Exception as e:  # noqa - never break the caller (static data build, sync) over this
@@ -552,6 +606,7 @@ def run_once(conn, cli, s, items=True, houses=True, cfg=None):
         res["prices"] = feed_prices(conn, cfg, s)
     if items:
         res["items"] = refresh_items(conn, cli)
+    res["sellable"] = check_sellable(conn, cli)
     # always: a static data rebuild (local) or an owner's static push (web version) replaces the items table
     res["applied"] = apply_items(conn)
     return res
@@ -580,6 +635,9 @@ def start(cfg, connect, on_change=None):
                         next_items = time.time() + 6 * 3600
                         if res.get("items", {}).get("items"):
                             log("item data: %s, %d item(s) re-priced" % (res["items"], res.get("applied", 0)))
+                    if res.get("sellable", {}).get("unsellable"):
+                        log("no vendor buys %d more item(s) (of %d asked)" % (
+                            res["sellable"]["unsellable"], res["sellable"]["asked"]))
                     if res.get("prices"):
                         log("prices from the snapshots: %s" % ", ".join(
                             "%s (%d)" % kv for kv in sorted(res["prices"].items())))
@@ -620,7 +678,7 @@ def main(argv=None):
         return 1
     cli = Client(s)
     if a.cmd == "items":
-        print(refresh_items(conn, cli, force=True), "re-priced:", apply_items(conn))
+        print(refresh_items(conn, cli, force=True), check_sellable(conn, cli), "re-priced:", apply_items(conn))
     else:
         print("snapshots stored:", snapshot_houses(conn, cli, s))
     return 0

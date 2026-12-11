@@ -78,7 +78,7 @@ def main():
               % (", ".join("%s (%d rows)" % kv for kv in sorted(merged["aliases"].items())), merged["changed"]),
               flush=True)
     n_keys = conn.execute("SELECT COUNT(*) FROM sync_keys WHERE revoked_at IS NULL").fetchone()[0]
-    server.forever_colours(conn, cfg)
+    server.after_static(conn, cfg)
     conn.close()
 
     host = os.environ.get("AHTOOL_HOST", "0.0.0.0")
