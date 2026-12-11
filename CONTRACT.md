@@ -123,7 +123,7 @@ Python API exported by DATA agent:
 - `POST /api/ingest` → ingest summary (force=true)
 - `GET /api/items/search?q=&limit=50` → `[{id,name,quality,price,available,last_date,baseline,discount}]` (q matches name substring or id; empty q → most valuable listed)
 - `GET /api/item/<id>` → `{id,name,quality,item_level,class_id,vendor_sell,vendor_buy,current:{price,available,last_date,stale},
-   stats:{baseline,avg7,avg30,min30,max30,median30,days_of_data,volatility,trend7_pct}, history:[{date,low,high,available}],
+   stats:{baseline,avg7,avg30,min30,max30,median30,days_of_data,volatility,trend7_pct}, history:[{date,low,high,open,close,available,outlier}],
    snapshots:[{ts,price,available}], crafted_by:[recipe objects], used_in:[{spell_id,name,profession,count}], postings:[{ts,price,quantity}]}`
 - `GET /api/professions` → `[{id,name,name_no,recipe_count,priced_count,profitable_count,best_profit}]`
 - `GET /api/professions/<id>/gather` → what a gathering profession (5 Herbalism, 7 Mining, 11 Fishing, 12 Skinning)

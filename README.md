@@ -61,7 +61,8 @@ In-game commands: `/ahtl` shows the logger status, `/ahtl scan` starts a full sc
   Goods, Recipe …), with search, required level and quality filters, price, market price, quantity and vendor price.
   Custom Forever items get their category from AH Tool Logger (1.6), which records it with the sell price.
 - **Professions** – all recipes per profession with cost, sell value, profit (after the 5% AH cut) and margin.
-- **Item** – price chart, history, recipes, your own auctions.
+- **Item** – price chart (line or candlesticks: daily, or hourly / 4-hourly for 1 and 7 days), history, recipes,
+  your own auctions.
 - **Statistics** – the market broken down by quality/class, biggest movers.
 - **My auctions** – what you have posted, compared with the current price.
 - **Market Report** (`#/report`) – one day at the auction house on a single page: listings through the day, estimated

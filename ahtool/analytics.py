@@ -973,6 +973,35 @@ def _stats(ctx, iid, prices):
     return s
 
 
+def _open_close(conn, realm, item_id, days):
+    """{day: (open, close)} for the price history's candles, from the price points (snapshots: each scan, and
+    Blizzard's hourly snapshot where the lowest price moved). A price holds until the next point, so a day opens at
+    the price it started with (the last point before it) and closes at its last point - also a day without points,
+    which neither opened nor moved. Days before the first point have none (only their low/high are known)."""
+    pts = conn.execute("SELECT ts, price FROM snapshots WHERE realm=? AND item_id=? AND price>0 AND price<=? "
+                       "ORDER BY ts", (realm, item_id, MAX_SANE_PRICE)).fetchall()
+    if not pts:
+        return {}
+    off = (EPOCH - datetime.date(1970, 1, 1)).days
+    first, last = {}, {}
+    for ts, price in pts:
+        d = ts // 86400 - off
+        first.setdefault(d, price)
+        last[d] = price
+    out = {}
+    held = None  # the price at the end of the day before
+    start = min(first)
+    for d in sorted(set(days) | set(first)):
+        if d < start:
+            continue
+        o = held if held is not None else first.get(d)
+        c = last.get(d, held)
+        held = c
+        if d in days and o is not None:
+            out[d] = (o, c)
+    return out
+
+
 SNAP_DAYS = 8      # item_detail: price points of the last 8 days in full (the 7-day chart and the price it starts at)
 SNAP_MAX = 5000
 
@@ -1012,6 +1041,7 @@ def item_detail(conn, cfg, item_id, realm=None):
                         (item_id,)).fetchall()
     upd = conn.execute("SELECT updated_at FROM price_current WHERE realm=? AND item_id=?",
                        (ctx.realm, item_id)).fetchone() if c else None
+    oc = _open_close(conn, ctx.realm, item_id, {h[0] for h in hist})
     return {
         "id": item_id, "name": it["name"] if it else None, "quality": it["quality"] if it else 1,
         "item_level": it["item_level"] if it else None, "class_id": it["class_id"] if it else None,
@@ -1022,6 +1052,7 @@ def item_detail(conn, cfg, item_id, realm=None):
                     "confidence": confidence(ctx, item_id), "price_flag": ctx.flag.get(item_id)},
         "stats": dict(_stats(ctx, item_id, p30), outlier_days=len(outl)),
         "history": [{"date": day_to_iso(h[0]), "low": h[1] if h[1] is not None else h[2], "high": h[2],
+                     "open": oc.get(h[0], (None, None))[0], "close": oc.get(h[0], (None, None))[1],
                      "available": h[3], "outlier": h[0] in outl} for h in hist],
         "snapshots": [{"ts": s[0], "price": s[1], "available": s[2]} for s in snaps],
         "crafted_by": userstate.annotate(conn, _build_recipes(conn, ctx, cfg, "r.created_item_id=?", (item_id,), "current")),

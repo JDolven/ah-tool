@@ -11,6 +11,11 @@ import { watchBtn } from '../ui.js';
 import { renderItemMarket } from '../market.js';
 
 let range = 30;
+// Line or candles for the price history; remembered in this browser
+const KIND_KEY = 'ahtool-chart-kind';
+let kind = (() => {
+  try { return localStorage.getItem(KIND_KEY) === 'candles' ? 'candles' : 'line'; } catch (e) { return 'line'; }
+})();
 
 export async function render(ctx) {
   const { el, params } = ctx;
@@ -79,8 +84,13 @@ export async function render(ctx) {
     <section class="card">
       <div class="card-head">
         <h2>Price history</h2>
-        <div class="seg seg-sm" id="range">
-          ${[[1, '1d'], [7, '7d'], [30, '30d'], [90, '90d'], [0, 'All']].map(([v, l]) => `<button class="seg-btn ${range === v ? 'on' : ''}" data-range="${v}">${l}</button>`).join('')}
+        <div class="card-tools">
+          <div class="seg seg-sm" id="kind" role="radiogroup" aria-label="Chart type">
+            ${[['line', 'Line', 'Lowest price as a line'], ['candles', 'Candles', 'Candlesticks: the price a period opened and closed at (body), and its lowest and highest (wick)']].map(([v, l, t]) => `<button class="seg-btn ${kind === v ? 'on' : ''}" data-kind="${v}" role="radio" aria-checked="${kind === v}" title="${t}">${l}</button>`).join('')}
+          </div>
+          <div class="seg seg-sm" id="range">
+            ${[[1, '1d'], [7, '7d'], [30, '30d'], [90, '90d'], [0, 'All']].map(([v, l]) => `<button class="seg-btn ${range === v ? 'on' : ''}" data-range="${v}">${l}</button>`).join('')}
+          </div>
         </div>
       </div>
       <div id="hist-box"></div>
@@ -133,6 +143,18 @@ export async function render(ctx) {
     b.addEventListener('click', () => {
       range = Number(b.dataset.range);
       el.querySelectorAll('#range .seg-btn').forEach((x) => x.classList.toggle('on', x === b));
+      destroyAll();
+      renderHistory(el, it);
+    })
+  );
+  el.querySelectorAll('#kind .seg-btn').forEach((b) =>
+    b.addEventListener('click', () => {
+      kind = b.dataset.kind;
+      try { localStorage.setItem(KIND_KEY, kind); } catch (e) { /* private mode: this page only */ }
+      el.querySelectorAll('#kind .seg-btn').forEach((x) => {
+        x.classList.toggle('on', x === b);
+        x.setAttribute('aria-checked', String(x === b));
+      });
       destroyAll();
       renderHistory(el, it);
     })
@@ -191,6 +213,157 @@ function outlierCount(it) {
   return (it.history || []).filter((h) => h.outlier).length;
 }
 
+// Price points -> candles of `step` seconds from `from` to `now`. A price holds until the next point, so a period
+// opens at the price it started with and a period without points is flat at it; periods before the first point
+// are left out.
+function bucketCandles(points, from, now, step) {
+  const out = [];
+  let i = 0;
+  let held = null;
+  let heldAvail = null;
+  for (let t = Math.floor(from / step) * step; t < now; t += step) {
+    const end = t + step;
+    let open = held;
+    let high = held;
+    let low = held;
+    while (i < points.length && points[i].ts < end) {
+      const p = points[i].price;
+      if (points[i].ts < t) {
+        open = high = low = p; // before this period: the price it starts at
+      } else if (open === null) {
+        open = high = low = p;
+      } else {
+        high = Math.max(high, p);
+        low = Math.min(low, p);
+      }
+      held = p;
+      if (isNum(points[i].available)) heldAvail = points[i].available;
+      i++;
+    }
+    if (open === null) continue;
+    out.push({ ts: t, open, high, low, close: held, available: heldAvail });
+  }
+  return out;
+}
+
+// Candlesticks as two floating bar sets on one axis: the wick (low-high) and the body (open-close), green where the
+// price closed at or above where it opened, red where it fell. A day known only by its low and high (before price
+// points were kept) gets a wick without a body.
+function renderCandles(el, it, cs, o) {
+  const box = el.querySelector('#hist-box');
+  if (!cs.length) {
+    box.innerHTML = emptyState('No prices in this period', 'Each scan, and Blizzard’s hourly snapshot where it has one, adds a point.');
+    return;
+  }
+  const baseline = (it.stats || {}).baseline;
+  const anyRange = cs.some((k) => k.rangeOnly);
+  const anyOut = cs.some((k) => k.outlier);
+  box.innerHTML = `
+    <div class="legend">
+      <span class="lg"><i class="lg-box up"></i>Closed higher</span>
+      <span class="lg"><i class="lg-box down"></i>Closed lower</span>
+      ${anyRange ? '<span class="lg" title="Days before price points were kept: only the lowest and highest price of the day are known"><i class="lg-wick"></i>Low–high only</span>' : ''}
+      ${isNum(baseline) ? '<span class="lg"><i class="lg-line base"></i>Market price</span>' : ''}
+      ${anyOut ? '<span class="lg muted" title="Faded: odd days left out of market price and averages">Faded = outlier day</span>' : ''}
+      <span class="lg muted">${esc(o.what)} of the lowest price</span>
+    </div>
+    ${chartBox('hist-chart', 280, o.aria)}
+    <div class="sub-chart-label">Available quantity</div>
+    ${chartBox('avail-chart', 90, 'Available quantity per candle')}`;
+
+  const colour = (k, c) => {
+    const base = k.rangeOnly ? c.muted : k.close >= k.open ? c.up : c.down;
+    return k.outlier ? alpha(base, 0.35) : base;
+  };
+  const labels = cs.map((k) => k.label);
+  mountChart(el.querySelector('#hist-chart'), (c) => ({
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Low–high',
+          data: cs.map((k) => [k.low, k.high]),
+          backgroundColor: cs.map((k) => colour(k, c)),
+          barThickness: 1.5,
+          minBarLength: 1,
+          grouped: false,
+          order: 2,
+        },
+        {
+          label: 'Open–close',
+          data: cs.map((k) => (k.rangeOnly ? null : [Math.min(k.open, k.close), Math.max(k.open, k.close)])),
+          backgroundColor: cs.map((k) => colour(k, c)),
+          categoryPercentage: 0.85,
+          barPercentage: 0.75,
+          maxBarThickness: 16,
+          minBarLength: 2,
+          grouped: false,
+          order: 1,
+        },
+        ...(isNum(baseline)
+          ? [{ type: 'line', label: 'Market price', data: cs.map(() => baseline), borderColor: c.muted, borderWidth: 1,
+            borderDash: [2, 3], pointRadius: 0, pointHoverRadius: 0, fill: false, order: 0 }]
+          : []),
+      ],
+    },
+    options: {
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          filter: (item) => item.datasetIndex === 0,
+          callbacks: {
+            title: (items) => (items.length ? cs[items[0].dataIndex].title : ''),
+            label: (ctx) => {
+              const k = cs[ctx.dataIndex];
+              return k.rangeOnly
+                ? [`High: ${moneyText(k.high)}`, `Low: ${moneyText(k.low)}`]
+                : [`Open: ${moneyText(k.open)}`, `High: ${moneyText(k.high)}`, `Low: ${moneyText(k.low)}`,
+                  `Close: ${moneyText(k.close)} (${k.open ? pct(k.close / k.open - 1, 1, true) : '–'})`];
+            },
+            afterBody: (items) => {
+              const k = items.length ? cs[items[0].dataIndex] : null;
+              if (!k) return '';
+              return [isNum(k.available) ? `Available: ${num(k.available)}` : '', k.outlier ? 'Outlier day: left out of market price' : '']
+                .filter(Boolean);
+            },
+          },
+        },
+      },
+      scales: {
+        x: plainAxis(c, {
+          ticks: {
+            color: c.muted, maxRotation: 0, autoSkipPadding: 20,
+            callback(v) { const l = this.getLabelForValue(v); return o.daily ? dateShort(l) : l; },
+          },
+        }),
+        y: moneyAxis(c, { beginAtZero: false }),
+      },
+    },
+  }));
+  mountChart(el.querySelector('#avail-chart'), (c) => ({
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{ label: 'Available', data: cs.map((k) => k.available), backgroundColor: alpha(c.series[2], 0.55),
+        hoverBackgroundColor: c.series[2], borderRadius: 2, borderSkipped: 'start', maxBarThickness: 12 }],
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { title: (items) => (items.length ? cs[items[0].dataIndex].title : ''), label: (ctx) => `Available: ${num(ctx.parsed.y)}` } },
+      },
+      scales: {
+        x: { display: false },
+        y: { beginAtZero: true, grid: { color: c.grid }, border: { display: false }, ticks: { color: c.muted, maxTicksLimit: 3 } },
+      },
+    },
+  }));
+}
+
 // 1 and 7 days: every price point (each scan, and Blizzard's hourly snapshot where the lowest price moved) on a time
 // axis, as a step line - a price holds until the next point. The daily history has only 1-7 points there.
 function renderPoints(el, it, days) {
@@ -203,6 +376,18 @@ function renderPoints(el, it, days) {
   if (!pts.length && !before) {
     box.innerHTML = emptyState(`No prices in the last ${days === 1 ? 'day' : `${days} days`}`, 'Each scan, and Blizzard’s hourly snapshot where it has one, adds a point.');
     return;
+  }
+  if (kind === 'candles') {
+    const step = days === 1 ? 3600 : 4 * 3600;
+    const cs = bucketCandles(all, from, now, step).map((k) => ({
+      ...k,
+      label: days === 1 ? tsFmt(k.ts).slice(-5) : `${tsFmt(k.ts).slice(0, 5)} ${tsFmt(k.ts).slice(-5)}`,
+      title: `${tsFmt(k.ts)} – ${tsFmt(Math.min(k.ts + step, now)).slice(-5)}`,
+    }));
+    return renderCandles(el, it, cs, {
+      what: days === 1 ? 'Hourly candles' : '4-hour candles',
+      aria: `Lowest price over the last ${days === 1 ? 'day' : `${days} days`}, as ${days === 1 ? 'hourly' : '4-hour'} candles`,
+    });
   }
   // the price the window starts at, and the latest one carried on to now
   const line = [...(before ? [{ ...before, ts: from, carried: true }] : []), ...pts];
@@ -291,6 +476,18 @@ function renderHistory(el, it) {
   if (!hist.length) {
     box.innerHTML = emptyState('No price history yet', 'History builds up for each day you scan.');
     return;
+  }
+  if (kind === 'candles') {
+    const cs = hist.map((h) => {
+      const vals = [h.low, h.high, h.open, h.close].filter(isNum);
+      if (!vals.length) return null;
+      const full = isNum(h.open) && isNum(h.close);
+      return {
+        label: h.date, title: dateLong(h.date), open: full ? h.open : null, close: full ? h.close : null,
+        high: Math.max(...vals), low: Math.min(...vals), available: h.available, outlier: h.outlier, rangeOnly: !full,
+      };
+    }).filter(Boolean);
+    return renderCandles(el, it, cs, { what: 'Daily candles', aria: 'Daily lowest price as candles', daily: true });
   }
   box.innerHTML = `
     <div class="legend">
