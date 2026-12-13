@@ -40,6 +40,13 @@ function stepName(s) {
   return s.name || s.created_name || `Spell #${s.spell_id}`;
 }
 
+/** " → disenchant" when the plan disenchants this step's products (all, or those the AH cannot absorb). */
+function deNote(s) {
+  if (s.recover_source === 'disenchant') return ' → disenchant';
+  if (s.recover_source === 'mixed' && s.rest_source === 'disenchant') return ` → sell ${n(s.ah_units)} on the AH, disenchant the rest`;
+  return '';
+}
+
 function guideParts(plan, meta) {
   const steps = (plan.steps || []).slice().sort((a, b) => a.from - b.from);
   const start = isNum(plan.start) ? plan.start : meta.start;
@@ -85,7 +92,7 @@ export function guideText(plan, meta) {
     if (x.ms) { L.push(`> ${x.ms.skill}: ${x.ms.text}`); continue; }
     const s = x.step;
     const regs = (s.reagents || []).map((g) => `${n(g.count)} ${itemName(g.item_id, g.name)}`).join(', ');
-    L.push(`${s.from}–${s.to}: ${n(s.crafts)}× ${stepName(s)}${regs ? ` (${regs})` : ''}`);
+    L.push(`${s.from}–${s.to}: ${n(s.crafts)}× ${stepName(s)}${regs ? ` (${regs})` : ''}${deNote(s)}`);
   }
   if (unreach !== null) L.push(`(No priced recipe found from ${unreach} to ${target}.)`);
   L.push('');
@@ -150,8 +157,9 @@ export function guideHtml(plan, meta) {
     const made = s.num_created > 1 ? ` <span class="muted">(makes ${n(s.num_created)})</span>` : '';
     const buyRecipe = isNum(s.recipe_item) ? ' <span class="warn">(recipe must be bought)</span>' : '';
     const cd = cdText(s.cooldown_h) ? ` <span class="warn">(${esc(cdText(s.cooldown_h))} cooldown)</span>` : '';
+    const de = deNote(s) ? ` <span class="muted">${esc(deNote(s).trim())}</span>` : '';
     return `<tr><td class="ck"><i></i></td><td class="skill">${esc(s.from)}–${esc(s.to)}</td>
-      <td><b>${n(s.crafts)}×</b> ${s.created_item_id ? item(s.created_item_id, stepName(s), s.created_quality) : esc(stepName(s))}${made}${buyRecipe}${cd}${regs ? `<div class="regs">each: ${regs}</div>` : ''}</td>
+      <td><b>${n(s.crafts)}×</b> ${s.created_item_id ? item(s.created_item_id, stepName(s), s.created_quality) : esc(stepName(s))}${made}${buyRecipe}${cd}${de}${regs ? `<div class="regs">each: ${regs}</div>` : ''}</td>
       <td class="r hide-sm">${gold(s.cost_total)}</td><td class="r">${isNum(s.net_total) ? (s.net_total < 0 ? `<span class="profit">+${gold(-s.net_total)}</span>` : gold(s.net_total)) : '–'}</td></tr>`;
   }).join('');
 

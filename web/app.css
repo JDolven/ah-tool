@@ -384,6 +384,7 @@ a.item:hover { text-decoration: underline; text-underline-offset: 3px; }
 .b-base { color: var(--s1); background: color-mix(in srgb, var(--s1) 13%, transparent); border-color: color-mix(in srgb, var(--s1) 30%, transparent); }
 .b-de { color: var(--s3); background: color-mix(in srgb, var(--s3) 13%, transparent); border-color: color-mix(in srgb, var(--s3) 30%, transparent); }
 .chip.on.b-de { background: color-mix(in srgb, var(--s3) 15%, transparent); color: var(--s3); border-color: var(--s3); }
+.de-text { color: var(--s3); }
 .de-card .de-mats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; font-size: 13px; }
 .de-card .de-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .de-card .de-val { font-size: 18px; font-weight: 600; }

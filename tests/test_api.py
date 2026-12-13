@@ -587,6 +587,9 @@ except ImportError:
 st, body = req("GET", "/api/leveling/4?start=1&target=100")
 if have_lv:
     check("leveling route", st == 200 and "steps" in body and body["profession_id"] == 4, (st, body))
+    check("leveling route: disenchant off by default", body.get("disenchant") is False, body.get("disenchant"))
+    st, body = req("GET", "/api/leveling/4?start=1&target=100&disenchant=1")
+    check("leveling route: disenchant=1", st == 200 and body.get("disenchant") is True, (st, body.get("disenchant")))
     st, body = req("POST", "/api/leveling/4/to-shopping?start=1&target=100")
     check("leveling to-shopping", st == 200 and "added" in body, (st, body))
     ok("DELETE", "/api/shopping")

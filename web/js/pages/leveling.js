@@ -22,7 +22,7 @@ const TRAINER = [
   { skill: 200, short: 'Artisan', text: 'Artisan – train at 200 (requires level 35)' },
   { skill: 225, short: 'Expert cap', text: 'Expert cap – Artisan needed to go past 225' },
 ];
-const DEFAULTS = { target: 300, mode: 'baseline', recover: 'sell', sources: 'trainer', known_only: false, cooldowns: false, min_confidence: 'low' };
+const DEFAULTS = { target: 300, mode: 'baseline', recover: 'sell', sources: 'trainer', known_only: false, cooldowns: false, min_confidence: 'low', disenchant: false };
 
 function clampInt(v, lo, hi, dflt) {
   const n = Math.round(Number(v));
@@ -36,7 +36,7 @@ export async function render(ctx) {
     <header class="page-head">
       <div>
         <h1>Leveling Guide</h1>
-        <p class="lead">The cheapest route to your target skill. Each skill point picks the recipe with the lowest expected cost – orange and yellow recipes always give a point, after yellow the chance falls until the recipe turns grey. Crafted items are sold back (or vendored) to recover part of the cost.</p>
+        <p class="lead">The cheapest route to your target skill. Each skill point picks the recipe with the lowest expected cost – orange and yellow recipes always give a point, after yellow the chance falls until the recipe turns grey. Crafted items are sold back (or vendored, or disenchanted if you tick that) to recover part of the cost.</p>
       </div>
       <div class="head-actions">
         <button type="button" class="btn" id="lv-link" hidden title="Copy a link to this plan: whoever opens it gets the same settings, with the prices of that moment"><span aria-hidden="true">🔗</span> Copy link</button>
@@ -89,6 +89,7 @@ export async function render(ctx) {
     sources: query.sources === 'all' ? 'all' : 'trainer',
     known_only: query.known === '1' || query.known_only === '1',
     cooldowns: query.cd === '1',
+    disenchant: query.de === '1',
     min_confidence: ['medium', 'high'].includes(query.conf) ? query.conf : DEFAULTS.min_confidence,
   };
   st.start = clampInt(query.start, 1, SKILL_MAX - 1, defaultStart(st.prof));
@@ -100,6 +101,7 @@ export async function render(ctx) {
     if (st.sources !== DEFAULTS.sources) q.set('sources', st.sources);
     if (st.known_only) q.set('known', '1');
     if (st.cooldowns) q.set('cd', '1');
+    if (st.disenchant) q.set('de', '1');
     if (st.min_confidence !== DEFAULTS.min_confidence) q.set('conf', st.min_confidence);
     return q.toString();
   };
@@ -111,7 +113,7 @@ export async function render(ctx) {
   // link means nothing to anyone else). No such address: no link button.
   const shareBase = (status && status.share_url) || (WEB ? `${location.origin}${location.pathname.replace(/\/$/, '')}` : null);
   const shareLink = () => (shareBase ? `${shareBase}/#/leveling?${hashQuery()}` : null);
-  const apiOpts = () => ({ start: st.start, target: st.target, mode: st.mode, recover: st.recover, sources: st.sources, known_only: st.known_only, cooldowns: st.cooldowns, min_confidence: st.min_confidence });
+  const apiOpts = () => ({ start: st.start, target: st.target, mode: st.mode, recover: st.recover, sources: st.sources, known_only: st.known_only, cooldowns: st.cooldowns, min_confidence: st.min_confidence, disenchant: st.disenchant });
 
   // ---- form
   const seg = (group, opts) => `<div class="seg seg-sm" role="radiogroup" data-group="${group}">${opts
@@ -142,6 +144,7 @@ export async function render(ctx) {
       <div class="field field-auto"><span class="field-label">Recipes</span>${seg('sources', [['trainer', 'Trainer only'], ['all', 'Incl. recipe drops', 'Also use recipes taught by items; their AH price is added once']])}</div>
       <label class="toggle" title="Only recipes you know (set under My Professions) or that the trainer teaches at your skill"><input type="checkbox" id="lv-known" ${st.known_only ? 'checked' : ''}><span class="toggle-ui"></span> Known recipes only</label>
       <label class="toggle" title="Also use recipes on a cooldown (Salt Shaker, transmutes, Mooncloth …). One craft per cooldown, so they can take days or weeks – the plan says how long."><input type="checkbox" id="lv-cd" ${st.cooldowns ? 'checked' : ''}><span class="toggle-ui"></span> Include cooldown crafts</label>
+      <label class="toggle" title="Crafted weapons and armour (greens, blues) are disenchanted when the materials are worth more than selling them – needs an enchanter (you or an alt). Uses the Classic disenchant tables."><input type="checkbox" id="lv-de" ${st.disenchant ? 'checked' : ''}><span class="toggle-ui"></span> Disenchant crafts</label>
     </div>`;
 
   // ---- plan
@@ -208,6 +211,10 @@ export async function render(ctx) {
     st.cooldowns = e.target.checked;
     load();
   });
+  form.querySelector('#lv-de').addEventListener('change', (e) => {
+    st.disenchant = e.target.checked;
+    load();
+  });
   const readNums = () => {
     const sEl = form.querySelector('#lv-start');
     const tEl = form.querySelector('#lv-target');
@@ -241,7 +248,7 @@ export async function render(ctx) {
       milestones: milestonesFor(plan),
       dateText: `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()}`,
       priceText: st.mode === 'current' ? 'cheapest price in the latest AH scan' : 'AH market price (14-day median)',
-      recoverText: { sell: 'crafted items sold on the AH', vendor: 'crafted items vendored', none: 'crafted items not counted' }[plan.recover || st.recover] || '',
+      recoverText: ({ sell: 'crafted items sold on the AH', vendor: 'crafted items vendored', none: 'crafted items not counted' }[plan.recover || st.recover] || '') + (plan.disenchant && (plan.recover || st.recover) !== 'none' ? ' or disenchanted' : ''),
       fileName: `${pname.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${st.start}-${st.target}-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.html`,
       link: shareLink(),
     });
@@ -323,7 +330,7 @@ function drawPlan(out, plan, st) {
 
   const net = t.net;
   const profit = isNum(net) && net < 0;
-  const recoverSub = { sell: 'selling crafted items on the AH', vendor: 'vendoring crafted items', none: 'not counted' }[plan.recover || st.recover] || '';
+  const recoverSub = ({ sell: 'selling crafted items on the AH', vendor: 'vendoring crafted items', none: 'not counted' }[plan.recover || st.recover] || '') + (plan.disenchant && (plan.recover || st.recover) !== 'none' ? ' or disenchanting' : '');
   const tiles = `<div class="tiles tiles-5 lv-tiles">
     ${tile('Total cost', money(t.cost), isNum(t.recipes) && t.recipes > 0 ? `incl. ${money(t.recipes)} for recipes` : 'reagents for every craft')}
     ${tile('Recovered', money(t.recover), recoverSub)}
@@ -446,7 +453,7 @@ function stepColumns(colors) {
       align: 'right',
       sortable: false,
       hideSm: true,
-      render: (r) => (isNum(r.recover_total) && r.recover_total > 0 ? `${money(r.recover_total)}<div class="cell-sub">${money(r.recover_each)} each${r.recover_source === 'vendor' ? ' · vendor' : r.recover_source === 'ah' ? ' · AH' : r.recover_source === 'mixed' ? ' · AH + vendor' : ''}</div>${depthText(r)}` : '<span class="muted">–</span>'),
+      render: (r) => (isNum(r.recover_total) && r.recover_total > 0 ? `${money(r.recover_total)}<div class="cell-sub">${money(r.recover_each)} each${recSrcText(r)}</div>${depthText(r)}` : '<span class="muted">–</span>'),
     },
     {
       key: 'net_total',
@@ -544,10 +551,16 @@ function chanceText(c) {
 }
 
 /** Market-depth cap (when the backend provides it): how many products go to the AH vs. a vendor. */
+function recSrcText(r) {
+  const rest = r.rest_source === 'disenchant' ? 'disenchant' : 'vendor';
+  return { vendor: ' · vendor', disenchant: ' · <span class="de-text">✧ disenchant</span>', ah: ' · AH', mixed: ` · AH + ${rest}` }[r.recover_source] || '';
+}
+
 function depthText(r) {
   if (!isNum(r.ah_units) && !isNum(r.vendor_units)) return '';
-  if (!isNum(r.vendor_units) || r.vendor_units <= 0) return '';
-  return `<div class="cell-sub warn-text" title="The AH can only absorb so many – the rest is vendored">AH ${num(r.ah_units || 0)} / vendor ${num(r.vendor_units)}</div>`;
+  if (!isNum(r.vendor_units) || r.vendor_units <= 0 || r.recover_source !== 'mixed') return '';
+  const rest = r.rest_source === 'disenchant' ? 'disenchant' : 'vendor';
+  return `<div class="cell-sub warn-text" title="The AH can only absorb so many – the rest goes to the ${rest === 'vendor' ? 'vendor' : 'enchanter'}">AH ${num(r.ah_units || 0)} / ${rest} ${num(r.vendor_units)}</div>`;
 }
 
 function cooldownTag(h) {

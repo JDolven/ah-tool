@@ -1,7 +1,7 @@
 """Profession leveling planner (v4, see CONTRACT.md "Leveling planner").
 
     plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell",
-         sources="trainer", known_only=False, cooldowns=False, min_confidence="low") -> dict
+         sources="trainer", known_only=False, cooldowns=False, min_confidence="low", disenchant=False) -> dict
     plan_to_shopping(plan) -> [(spell_id, crafts)]
 
 Model
@@ -14,7 +14,10 @@ Model
   net_r = reagent cost - recovery. For ranking, a profitable recipe (net_r <= 0) is scored net_r * chance (see
   _point_key) so nearly-grey recipes are not preferred just because more crafts mean more sales. Reported totals
   are always the real expected money (crafts * net). Recovery ("sell") = max(AH sell price * (1 - ah_cut), vendor_sell) * num_created
-  when the output's price confidence is not low, else vendor_sell * num_created.
+  when the output's price confidence is not low, else vendor_sell * num_created. disenchant=True adds a third outlet
+  for weapons and armour that can be disenchanted: the materials' value after the AH cut (analytics.disenchant_value);
+  each crafted item then goes to the best of AH, vendor and disenchant. The non-AH outlet (vendor or disenchant, the
+  better) is also where units beyond the market-depth cap go.
 * Make vs buy: a reagent that a (free) recipe of the same profession creates is priced at
   min(buy price, crafted cost). Crafted cost is a fixed point (Bellman-style relaxation, handles conversion
   cycles like essences) recomputed per "epoch" -- the skill ranges between the unlock skills of those
@@ -166,7 +169,7 @@ def colour_ok(mn, lo, hi):
 class _Rec:
     __slots__ = ("sid", "name", "created", "num", "mn", "lo", "hi", "reagents", "teach_items",
                  "known", "free", "fixed", "fixed_item", "colour", "recover", "rec_conf", "rec_src",
-                 "ah_unit", "vend_unit")
+                 "ah_unit", "vend_unit", "rest_src")
 
 
 def _point_key(net, ch):
@@ -285,8 +288,11 @@ def _backtrack(last, back):
 # ---------------------------------------------------------------- plan
 
 def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell", sources="trainer",
-         known_only=False, cooldowns=False, min_confidence="low"):
-    """cooldowns=True also uses recipes on a cooldown (Salt Shaker, transmutes, Mooncloth...) as steps and as
+         known_only=False, cooldowns=False, min_confidence="low", disenchant=False):
+    """disenchant=True: crafted weapons and armour may be disenchanted when the materials are worth more than the
+    vendor price (or the AH price) - see the module docstring.
+
+    cooldowns=True also uses recipes on a cooldown (Salt Shaker, transmutes, Mooncloth...) as steps and as
     make-vs-buy sources; their steps and sub-crafts carry cooldown_h and a warning says how many days they take.
 
     min_confidence ("low" = everything, "medium", "high"): an AH price below it is not used. Such an item cannot be
@@ -303,6 +309,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
     sources = sources or "trainer"
     known_only = _bool(known_only)
     cooldowns = _bool(cooldowns)
+    disenchant = _bool(disenchant)
     min_confidence = min_confidence or "low"
     if min_confidence not in CONF_RANK:
         raise ValueError("min_confidence must be 'low', 'medium' or 'high'")
@@ -336,6 +343,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
     out = {"profession_id": prof_id, "profession": analytics.PROFESSIONS[prof_id][0],
            "start": start, "target": target, "mode": mode, "recover": recover,
            "sources": sources, "known_only": known_only, "cooldowns": cooldowns, "min_confidence": min_confidence,
+           "disenchant": disenchant,
            "steps": [], "shopping": [], "subcrafts": [], "recipes_to_buy": [], "tools": [], "milestones": [],
            "totals": {"cost": 0, "recover": 0, "net": 0, "crafts": 0, "crafts_expected": 0, "recipes": 0},
            "warnings": [], "unreachable_from": None}
@@ -453,12 +461,19 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             caps[iid] = max(1, int(math.ceil(av * sell_depth - 1e-9)))
     for r in recs.values():
         r.recover, r.rec_conf, r.rec_src = 0.0, "high", None
-        r.ah_unit, r.vend_unit = None, 0.0
+        r.ah_unit, r.vend_unit, r.rest_src = None, 0.0, "vendor"
         if not r.created or recover == "none":
             continue
+        # vend_unit: the best outlet besides the AH - the vendor, or disenchanting when the materials are worth more
         r.vend_unit = float((items.get(r.created) or {}).get("vendor_sell") or 0)
+        if disenchant:
+            de = analytics.disenchant_value(ctx, conn, r.created)
+            if (de and de.get("net") and de["net"] > r.vend_unit and de.get("confidence") != "low"
+                    and CONF_RANK.get(de.get("confidence"), 2) <= max_rank):
+                r.vend_unit, r.rest_src = float(de["net"]), "disenchant"
+                r.rec_conf = de["confidence"]
         if recover == "vendor":
-            r.recover, r.rec_src = r.vend_unit * r.num, "vendor" if r.vend_unit else None
+            r.recover, r.rec_src = r.vend_unit * r.num, r.rest_src if r.vend_unit else None
             continue
         sp = _sell_price(ctx, r.created, mode)
         conf = _confidence(ctx, r.created) if sp else "low"
@@ -467,7 +482,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             r.ah_unit, r.rec_conf, r.rec_src = ah, conf, "ah"
             r.recover = ah * r.num
         elif r.vend_unit:
-            r.recover, r.rec_src = r.vend_unit * r.num, "vendor"
+            r.recover, r.rec_src = r.vend_unit * r.num, r.rest_src
 
     def apply_caps(planned):
         """Set r.recover to the average recovery per craft when `planned` units of the item get made."""
@@ -742,13 +757,14 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             vendor_units = produced - ah_units
             ah_left[r.created] = left - ah_units
             if vendor_units > 0:
-                capped[r.created] = capped.get(r.created, 0) + vendor_units
+                c = capped.setdefault(r.created, [0, r.rest_src])
+                c[0] += vendor_units
             rec_total = ah_units * r.ah_unit + vendor_units * r.vend_unit
-            rec_src = "ah" if not vendor_units else ("mixed" if ah_units else "vendor")
+            rec_src = "ah" if not vendor_units else ("mixed" if ah_units else r.rest_src)
         else:
             rec_total = r.recover * crafts
             rec_src = r.rec_src
-            if r.rec_src == "vendor":
+            if r.rec_src in ("vendor", "disenchant"):
                 vendor_units = produced
         rec_each = rec_total / crafts if crafts else 0.0
         if r.created:
@@ -764,6 +780,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             "cost_each": cost_each, "recover_each": rec_each, "recover_source": rec_src,
             "net_each": cost_each - rec_each,
             "ah_units": _num(ah_units), "vendor_units": _num(vendor_units),
+            "rest_source": r.rest_src if r.created and recover != "none" else None,
             "_saving": saving, "_lost": 0.0, "kept": 0,
             "confidence": conf, "recipe_item": None if r.free else r.fixed_item,
             "cooldown_h": cd_h.get(sid),
@@ -905,10 +922,12 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
         warnings.append("Enchants need a Runed Rod as a tool (see tools; not included in the totals) and an item"
                         " to enchant.")
     if capped:
-        names = ["%s (AH %d, vendor %s)" % (iname(iid) or "Item #%d" % iid, caps.get(iid, 1), _num(v))
-                 for iid, v in sorted(capped.items(), key=lambda kv: (-kv[1], kv[0]))]
-        warnings.append("Market depth caps AH sales (%.0f%% of the 7-day average listed); the rest is vendored: %s%s."
-                        % (sell_depth * 100, ", ".join(names[:6]),
+        names = ["%s (AH %d, %s %s)" % (iname(iid) or "Item #%d" % iid, caps.get(iid, 1),
+                                        "disenchant" if v[1] == "disenchant" else "vendor", _num(v[0]))
+                 for iid, v in sorted(capped.items(), key=lambda kv: (-kv[1][0], kv[0]))]
+        rest = "vendored" if all(v[1] != "disenchant" for v in capped.values()) else "vendored or disenchanted"
+        warnings.append("Market depth caps AH sales (%.0f%% of the 7-day average listed); the rest is %s: %s%s."
+                        % (sell_depth * 100, rest, ", ".join(names[:6]),
                            " and %d more" % (len(names) - 6) if len(names) > 6 else ""))
     return out
 

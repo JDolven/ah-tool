@@ -63,6 +63,9 @@ In-game commands: `/ahtl` shows the logger status, `/ahtl scan` starts a full sc
   Goods, Recipe …), with search, required level and quality filters, price, market price, quantity and vendor price.
   Custom Forever items get their category from AH Tool Logger (1.6), which records it with the sell price.
 - **Professions** – all recipes per profession with cost, sell value, profit (after the 5% AH cut) and margin.
+- **Leveling Guide** – the cheapest route from one skill to another. Crafted items are sold back on the AH (as many as
+  the market can take), vendored, or – with *Disenchant crafts* – disenchanted when the materials are worth more
+  (weapons and armour; needs an enchanter, yours or an alt's).
 - **Item** – price chart (line or candlesticks: daily, or hourly / 4-hourly for 1 and 7 days), history, recipes,
   your own auctions.
 - **Statistics** – the market broken down by quality/class, biggest movers.

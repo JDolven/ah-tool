@@ -295,13 +295,17 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
   Compute this in bulk once per ctx, so a profession with ~500 recipes stays fast (<300 ms).
 
 ## Leveling planner (LEVELING) - `leveling.plan(conn, cfg, prof_id, start=1, target=300, mode="baseline",
-   recover="sell", sources="trainer", known_only=False) -> dict`
+   recover="sell", sources="trainer", known_only=False, cooldowns=False, min_confidence="low", disenchant=False) -> dict`
 - Skill-up chance at skill s for a recipe with (orange=min, yellow=low, grey=high):
   s < yellow -> 1.0; yellow <= s < grey -> (grey - s)/(grey - yellow); s >= grey -> 0 (unusable). A recipe is usable when
   min_skill <= s. Skip recipes whose low/high are 0/null (custom Forever data without colours).
 - Expected crafts per point = 1/chance. Net cost per craft = cost - recovery. recover="sell":
   sell_price * num_created * (1 - ah_cut), but only when the sell confidence is not low; otherwise use vendor_sell.
   recover="vendor": items.vendor_sell * num. recover="none": 0. Enchanting usually has no product, so recovery is 0 there.
+  disenchant=True (sell or vendor): a disenchantable product (analytics.disenchant_value, not low confidence) whose
+  materials are worth more than vendor_sell uses that value instead of vendor_sell, both on its own and for the units
+  beyond the market-depth cap. The plan echoes `disenchant`; each step has `rest_source` ("vendor" / "disenchant" /
+  null): where what is not sold on the AH goes, and `recover_source` may be "disenchant".
 - **Make vs buy:** when a reagent can be crafted in the same profession (e.g. Bolt of Linen Cloth), use
   min(buy price, crafted cost). Crafting that intermediate also gives skill-ups while it is not grey, which is a nice
   touch but optional. At minimum, use the cheaper of buy and craft for the reagent price, and list the intermediate in
@@ -330,7 +334,7 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
 - `leveling.plan_to_shopping(plan)` returns `[(spell_id, crafts)]` so the UI can add the whole plan to the shopping list.
 
 ## API additions (ANALYTICS wires the routes)
-- `GET /api/leveling/<prof_id>?start=&target=&mode=&recover=&sources=&known_only=&cooldowns=&min_confidence=` ->
+- `GET /api/leveling/<prof_id>?start=&target=&mode=&recover=&sources=&known_only=&cooldowns=&min_confidence=&disenchant=` ->
   leveling.plan(...). min_confidence low (default, every price) / medium / high: AH prices below it are not used
 - `POST /api/leveling/<prof_id>/to-shopping` (same query) -> it adds every step's crafts to shopping_list (adds to existing
   qty) and returns `{added: n}`

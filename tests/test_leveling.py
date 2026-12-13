@@ -312,6 +312,56 @@ def test_sell_depth_cap(conn):
         analytics.invalidate()
 
 
+def test_disenchant_recovery(conn):
+    """Shirt as a green chest (ilvl 18): Strange Dust 2-3 @20 (75 %), Greater Magic Essence 1-2 @100 (20 %),
+    Small Glimmering Shard @200 (5 %) -> 37.5 + 30 + 10 = 77.5, less 5 % = 73.625 per shirt (vendor: 1)."""
+    with conn:
+        conn.execute("UPDATE items SET class_id=4, quality=2, item_level=18 WHERE id=2001")
+        for iid, nm in ((10940, "Strange Dust"), (10939, "Greater Magic Essence"), (10978, "Small Glimmering Shard")):
+            conn.execute("INSERT OR REPLACE INTO items(id,name,quality,vendor_sell) VALUES(?,?,1,0)", (iid, nm))
+    for iid, p in ((10940, 20), (10939, 100), (10978, 200)):
+        set_price(conn, iid, p, 1000)
+    try:
+        off = P(conn, start=20, target=40, recover="sell")
+        on = P(conn, start=20, target=40, recover="sell", disenchant=True)
+        assert on["disenchant"] is True and off["disenchant"] is False
+        s_off = [s for s in off["steps"] if s["spell_id"] == 101]
+        s_on = [s for s in on["steps"] if s["spell_id"] == 101]
+        assert s_off and all(s["recover_source"] == "vendor" and s["recover_each"] == 1 for s in s_off), s_off
+        assert s_on and all(s["recover_source"] == "disenchant" and s["rest_source"] == "disenchant" for s in s_on)
+        assert all(abs(s["recover_each"] - 73.6) < 0.05 for s in s_on), [s["recover_each"] for s in s_on]
+        assert on["totals"]["net"] < off["totals"]["net"]
+        # vendor mode also uses the better outlet; "none" never does
+        v = P(conn, start=20, target=40, recover="vendor", disenchant=True)
+        assert all(s["recover_source"] == "disenchant" for s in v["steps"] if s["spell_id"] == 101)
+        n = P(conn, start=20, target=40, recover="none", disenchant=True)
+        assert all(s["recover_total"] == 0 and s["rest_source"] is None for s in n["steps"])
+        # AH above the disenchant value with a thin market: 5 on the AH, the rest disenchanted (not vendored)
+        set_price(conn, 2001, 1000, 10)
+        pl = P(conn, start=20, target=40, recover="sell", disenchant=True)
+        shirt = [s for s in pl["steps"] if s["spell_id"] == 101]
+        ah = sum(s["ah_units"] for s in shirt)
+        rest = sum(s["vendor_units"] for s in shirt)
+        assert ah == 5 and rest > 0, (ah, rest)
+        assert abs(sum(s["recover_total"] for s in shirt) - (5 * 950 + rest * 73.6)) < 0.1
+        assert any("disenchant" in w and "Shirt" in w for w in pl["warnings"]), pl["warnings"]
+        # blocked items are never disenchanted
+        with conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS de_blocked(id INTEGER PRIMARY KEY)")
+            conn.execute("INSERT OR IGNORE INTO de_blocked VALUES(2001)")
+        analytics.invalidate()
+        b = P(conn, start=20, target=40, recover="vendor", disenchant=True)
+        assert all(s["recover_source"] == "vendor" for s in b["steps"] if s["spell_id"] == 101)
+    finally:
+        with conn:
+            conn.execute("UPDATE items SET class_id=NULL, quality=1, item_level=NULL WHERE id=2001")
+            conn.execute("DROP TABLE IF EXISTS de_blocked")
+            for iid in (2001, 10940, 10939, 10978):
+                conn.execute("DELETE FROM price_current WHERE item_id=?", (iid,))
+                conn.execute("DELETE FROM price_daily WHERE item_id=?", (iid,))
+        analytics.invalidate()
+
+
 def test_milestones(conn):
     pl = P(conn, start=1, target=100)
     skills = [m["skill"] for m in pl["milestones"]]
