@@ -227,6 +227,8 @@ def after_static(conn, cfg):
     may be from before a hotfix, e.g. Bottled Screams sold for 2g 50s until Dec 2026, 50s after). Failures are logged,
     never fatal."""
     forever_colours(conn, cfg)
+    from . import disenchant
+    disenchant.ensure_blocked(conn, cfg)
     from . import bnet
     try:
         bnet.apply_items(conn)

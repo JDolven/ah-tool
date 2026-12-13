@@ -22,7 +22,7 @@ export async function render(ctx) {
     <header class="page-head">
       <div>
         <h1>Deals</h1>
-        <p class="lead">Items priced below <strong>market price</strong> – the median of the daily lowest price over the 14 days before the latest scan – or below what a vendor pays.</p>
+        <p class="lead">Items priced below <strong>market price</strong> – the median of the daily lowest price over the 14 days before the latest scan – below what a vendor pays, or below what their enchanting materials sell for when disenchanted.</p>
       </div>
     </header>
     <section class="card filters">
@@ -179,6 +179,11 @@ function columns(getWatched) {
     { key: 'vendor_profit_total', label: 'Total vendor profit', align: 'right', hideSm: true, defaultDir: 'desc',
       title: 'Buy every listing below vendor price in the latest full scan and sell it to a vendor',
       render: (r) => (isNum(r.vendor_profit_total) && r.vendor_profit_total > 0 ? `${money(r.vendor_profit_total, { signed: true })}<div class="cell-sub">${num(r.vendor_qty)} units</div>` : '<span class="muted">–</span>') },
+    { key: 'de_profit', label: 'Disenchant', align: 'right', hideSm: true, defaultDir: 'desc',
+      title: 'What its enchanting materials sell for after the AH cut (Classic disenchant rates), and the profit over the price now',
+      render: (r) => (isNum(r.de_value)
+        ? `${money(r.de_value)}${isNum(r.de_profit) && r.de_profit > 0 ? `<div class="cell-sub up">${money(r.de_profit, { signed: true })} · skill ${num(r.de_skill)}</div>` : ''}`
+        : '<span class="muted">–</span>') },
     { key: 'available', label: 'Qty', align: 'right', hideSm: true, render: (r) => num(r.available) },
     { key: 'score', label: 'Score', align: 'right', hideSm: true, render: (r) => (isNum(r.score) ? r.score.toFixed(2) : '–') },
     {

@@ -11,6 +11,28 @@ import { watchBtn } from '../ui.js';
 import { renderItemMarket } from '../market.js';
 
 let range = 30;
+
+// What the item is worth disenchanted (it.disenchant: analytics.disenchant_value)
+function deCard(it) {
+  const de = it.disenchant;
+  if (!de) return '';
+  const price = (it.current || {}).price;
+  const profit = isNum(price) && de.complete ? de.net - price : null;
+  const mats = (de.mats || []).map((m) => {
+    const n = m.min === m.max ? `${m.min}` : `${m.min}–${m.max}`;
+    return `<span>${num(m.chance, m.chance % 1 ? 1 : 0)} % · ${n}× ${itemLink(m.item_id, m.name, m.quality)} <span class="muted">${isNum(m.unit) ? money(m.unit) : 'no price'}</span></span>`;
+  }).join('');
+  return `<section class="card de-card${profit > 0 ? ' tile-hot' : ''}">
+    <div class="de-head">
+      <h2>Disenchant</h2>
+      <span class="de-val">${de.complete ? money(de.net) : '<span class="muted">incomplete</span>'}</span>
+      <span class="muted">per disenchant after the AH cut · requires Enchanting ${num(de.skill)}${de.confidence === 'low' ? ' · thin material prices' : ''}</span>
+      ${isNum(profit) ? `<span class="${profit > 0 ? 'up' : 'muted'}">${profit > 0 ? `${money(profit, { signed: true })} over the price now` : `${money(-profit)} below the price now`}</span>` : ''}
+    </div>
+    <div class="de-mats">${mats}</div>
+    <p class="card-note" style="margin-top:8px">Classic disenchant rates; Forever’s may differ. Materials at their market price.</p>
+  </section>`;
+}
 // Line or candles for the price history; remembered in this browser
 const KIND_KEY = 'ahtool-chart-kind';
 let kind = (() => {
@@ -80,6 +102,8 @@ export async function render(ctx) {
     ${cur.price_flag && PRICE_FLAGS[cur.price_flag] ? `<div class="callout callout-thin">${flagChip(cur.price_flag)} <span>${esc(PRICE_FLAGS[cur.price_flag])}.${cur.price_flag === 'thin_high' ? ' Crafting and shopping calculations use the market price instead.' : ' It still counts as a deal, but check the listing before buying.'}</span></div>` : ''}
     ${cur.confidence === 'low' && !cur.price_flag ? `<div class="callout callout-low">${confBadge('low')} <span>${esc(CONF_TEXT.low)} – treat these numbers as rough.</span></div>` : ''}
     ${vendorDeal ? `<div class="callout callout-vendor">◆ Under vendor price! Buy and sell to an NPC for ${money(it.vendor_sell - cur.price, { signed: true })} per unit.</div>` : ''}
+
+    ${deCard(it)}
 
     <section class="card">
       <div class="card-head">

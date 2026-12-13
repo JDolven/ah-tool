@@ -191,6 +191,7 @@ function columns(getWatched) {
     { key: 'available', label: 'Qty', align: 'right', hideSm: true, title: 'Quantity listed now', render: (r) => num(r.available) },
     { key: 'avail14', label: 'Avg qty 14d', align: 'right', hideMd: true, title: 'Average quantity listed over the last 14 days', render: (r) => (isNum(r.avail14) ? num(Math.round(r.avail14)) : dash) },
     { key: 'listed_value', label: 'Listed value', align: 'right', hideSm: true, title: 'Price now × quantity listed', render: (r) => money(r.listed_value) },
+    { key: 'de_value', label: 'Disenchant', align: 'right', hideMd: true, title: 'What its enchanting materials sell for after the AH cut, per disenchant (Classic rates)', render: (r) => money(r.de_value) },
     { key: 'vendor_sell', label: 'Vendor', align: 'right', hideMd: true, title: 'What a vendor pays per unit', render: (r) => money(r.vendor_sell) },
     { key: 'days_of_data', label: 'Days', align: 'right', hideMd: true, title: 'Days with a price in the history', render: (r) => num(r.days_of_data) },
     {

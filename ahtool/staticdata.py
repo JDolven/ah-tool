@@ -330,6 +330,11 @@ def ensure(conn, cfg, force=False):
             build_recipes(conn, cfg)
         except Exception as ex:
             log("recipes rebuild failed: %r" % (ex,))
+    from . import disenchant
+    if force or rebuilt_items or not disenchant.blocked_current(conn, cfg):
+        if force:
+            conn.execute("DELETE FROM meta WHERE key='de_blocked'")
+        disenchant.ensure_blocked(conn, cfg)
     if rebuilt_items:  # custom items named from AH scans (logger) are not in the static data
         from . import market
         market.apply_names(conn)

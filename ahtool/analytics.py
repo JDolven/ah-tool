@@ -11,7 +11,7 @@ import statistics
 import threading
 import time
 
-from . import market, userstate
+from . import disenchant, market, userstate
 
 EPOCH = datetime.date(2020, 1, 1)
 
@@ -465,6 +465,35 @@ def _quality(ctx, iid):
     return it["quality"] if it else 1
 
 
+def disenchant_value(ctx, conn, iid):
+    """disenchant.estimate for this item (materials at their market price, else the price now), plus "confidence":
+    the worst of the materials that make up most of the value (chance >= 50 %). None: not disenchantable."""
+    it = ctx.items.get(iid)
+    if not it or it.get("class_id") not in (2, 4) or (it.get("quality") or 0) < 2:
+        return None
+    if getattr(ctx, "de_blocked", None) is None:
+        ctx.de_blocked = disenchant.blocked(conn)
+    if iid in ctx.de_blocked:
+        return None
+
+    def price_of(m):
+        b = ctx.base.get(m)
+        if b:
+            return b
+        c = ctx.cur.get(m)
+        return c[0] if c and c[0] and not _is_stale(ctx, m) else None
+    de = disenchant.estimate(it["class_id"], it["quality"], it["item_level"], price_of, ctx.p["cut"])
+    if de:
+        main = [m["item_id"] for m in de["mats"] if m["chance"] >= 50] or [m["item_id"] for m in de["mats"]]
+        de["confidence"] = _worst(*[confidence(ctx, m) for m in main])
+    return de
+
+
+def _worst(*cs):
+    rank = {"high": 0, "medium": 1, "low": 2}
+    return max(cs, key=lambda c: rank.get(c, 2)) if cs else "low"
+
+
 def _round(v, n=4):
     return None if v is None else round(v, n)
 
@@ -875,6 +904,12 @@ def deals(conn, cfg=None, threshold=None, min_value=0, reason="", realm=None, li
         if it and it["vendor_sell"] and price < it["vendor_sell"]:
             reasons.append("under_vendor")
             vprofit = it["vendor_sell"] - price
+        # below what its enchanting materials sell for (after the AH cut); on prices that can be trusted
+        de = disenchant_value(ctx, conn, iid)
+        de_profit = None
+        if de and de["complete"] and de["net"] > price and (de["confidence"] != "low" or include_low):
+            reasons.append("under_disenchant")
+            de_profit = de["net"] - price
         below = disc is not None and disc >= thr
         conf = confidence(ctx, iid)
         if below and conf == "low" and not include_low:
@@ -892,12 +927,16 @@ def deals(conn, cfg=None, threshold=None, min_value=0, reason="", realm=None, li
         score = (disc or 0) * math.log10((base or 0) + 1) if below else 0.0
         if vprofit:  # (before: 0, so every vendor deal sank to the bottom of the page's default sort)
             score = max(score, vprofit / it["vendor_sell"] * math.log10(it["vendor_sell"] + 1))
+        if de_profit:
+            score = max(score, de_profit / de["net"] * math.log10(de["net"] + 1))
         out.append(({"item_id": iid, "name": _name(ctx, iid), "quality": _quality(ctx, iid),
                      "price": price, "baseline": _round(base, 1), "discount": _round(disc),
                      "available": avail, "days_of_data": ctx.ndays.get(iid, 0),
                      "reasons": reasons, "vendor_profit": vprofit,
                      "vendor_profit_total": flips[iid]["profit"] if vprofit and iid in flips else None,
                      "vendor_qty": flips[iid]["qty"] if vprofit and iid in flips else None,
+                     "de_value": _round(de["net"], 1) if de and de["complete"] else None,
+                     "de_profit": _round(de_profit, 1), "de_skill": de["skill"] if de else None,
                      "professions": [PROFESSIONS.get(p, (None, "Profession %d" % p))[1] for p in sorted(profs.get(iid, ()))],
                      "score": _round(score), "for_my_crafts": iid in my_reag,
                      "confidence": conf, "price_flag": ctx.flag.get(iid)},
@@ -935,6 +974,7 @@ def item_table(conn, cfg=None, realm=None, listed=True):
         avg7 = statistics.fmean(p7) if p7 else None
         prev = statistics.fmean(prev7) if prev7 else None
         base = ctx.base.get(iid)
+        de = disenchant_value(ctx, conn, iid)
         out.append({
             "item_id": iid, "name": _name(ctx, iid), "quality": _quality(ctx, iid),
             "class_id": it.get("class_id"), "class_name": cls_names.get(it.get("class_id")),
@@ -948,6 +988,7 @@ def item_table(conn, cfg=None, realm=None, listed=True):
             "avail14": _round(ctx.avail14.get(iid), 1), "days_of_data": ctx.ndays.get(iid, 0),
             "listed_value": price * avail if avail else None,
             "vendor_sell": it.get("vendor_sell") or None,
+            "de_value": _round(de["net"], 1) if de and de["complete"] else None,
             "confidence": confidence(ctx, iid), "price_flag": ctx.flag.get(iid),
         })
     out.sort(key=lambda r: -(r["listed_value"] or 0))
@@ -1047,6 +1088,10 @@ def item_detail(conn, cfg, item_id, realm=None):
     upd = conn.execute("SELECT updated_at FROM price_current WHERE realm=? AND item_id=?",
                        (ctx.realm, item_id)).fetchone() if c else None
     oc = _open_close(conn, ctx.realm, item_id, {h[0] for h in hist})
+    de = disenchant_value(ctx, conn, item_id)
+    if de:
+        for m in de["mats"]:
+            m["name"], m["quality"] = _name(ctx, m["item_id"]), _quality(ctx, m["item_id"])
     return {
         "id": item_id, "name": it["name"] if it else None, "quality": it["quality"] if it else 1,
         "item_level": it["item_level"] if it else None, "class_id": it["class_id"] if it else None,
@@ -1064,6 +1109,7 @@ def item_detail(conn, cfg, item_id, realm=None):
         "used_in": used,
         "postings": [{"ts": p[0], "price": p[1], "quantity": p[2]} for p in post],
         "watch": userstate.get_watch(conn, item_id),
+        "disenchant": de,
     }
 
 

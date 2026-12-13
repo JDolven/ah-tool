@@ -136,7 +136,10 @@ Python API exported by DATA agent:
   (name = created item name or spell name)
 - `GET /api/deals?threshold=0.25&min_value=0&reason=` → `[{item_id,name,quality,price,baseline,discount,available,days_of_data,
    reasons:[..], vendor_profit, professions:[..], score}]` – score: discount below market price (or below the
-   vendor price, whichever is higher) × log10(that price); all deals, at most 5000
+   vendor price or the disenchant value, whichever is higher) × log10(that price); all deals, at most 5000.
+   Reason `under_disenchant`: price below `de_value` (materials at market price, after the AH cut), with
+   `de_profit` and `de_skill`. `/api/item/<id>` has `disenchant: {value, net, skill, complete, confidence,
+   mats:[{item_id,name,quality,min,max,chance,unit}]}` or null; `/api/items/table` rows `de_value`.
 - `GET /api/items/table?listed=1` → `{realm, latest_date, items:[{item_id,name,quality,class_id,class_name,item_level,
    price,available,last_date,stale,source,baseline,discount,avg7,change7,min30,max30,volatility,avail14,days_of_data,
    listed_value,vendor_sell,confidence,price_flag}]}` – every item with a current price (`listed=0`: also stale ones)

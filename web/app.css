@@ -382,6 +382,11 @@ a.item:hover { text-decoration: underline; text-underline-offset: 3px; }
 .badges { display: flex; gap: 4px; flex-wrap: wrap; }
 .b-vendor { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .b-base { color: var(--s1); background: color-mix(in srgb, var(--s1) 13%, transparent); border-color: color-mix(in srgb, var(--s1) 30%, transparent); }
+.b-de { color: var(--s3); background: color-mix(in srgb, var(--s3) 13%, transparent); border-color: color-mix(in srgb, var(--s3) 30%, transparent); }
+.chip.on.b-de { background: color-mix(in srgb, var(--s3) 15%, transparent); color: var(--s3); border-color: var(--s3); }
+.de-card .de-mats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; font-size: 13px; }
+.de-card .de-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.de-card .de-val { font-size: 18px; font-weight: 600; }
 .b-reagent { color: var(--up); background: color-mix(in srgb, var(--up) 13%, transparent); border-color: color-mix(in srgb, var(--up) 30%, transparent); }
 .tag-mini { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: var(--surface-3); color: var(--muted); vertical-align: 1px; white-space: nowrap; }
 .tag-mini.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }

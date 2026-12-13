@@ -182,6 +182,7 @@ export const REASONS = {
   under_vendor: { label: 'Under vendor price', cls: 'b-vendor', icon: '◆' },
   below_baseline: { label: 'Below market', cls: 'b-base', icon: '▼' },
   cheap_reagent: { label: 'Cheap reagent', cls: 'b-reagent', icon: '⚗' },
+  under_disenchant: { label: 'Below disenchant value', cls: 'b-de', icon: '✧' },
 };
 
 export function reasonBadge(r, title = '') {
