@@ -137,6 +137,8 @@ ids = [x["item_id"] for x in dl]
 check("deals set", ids == [4306, 2453], ids)
 uv = dl[0]
 check("deal under_vendor", uv["reasons"] == ["under_vendor"] and uv["vendor_profit"] == 300, uv)
+check("vendor deal scored like the others (not 0: it would sink on the page)",
+      abs(uv["score"] - 300 / 800 * 2.9036325160842376) < 1e-3, uv["score"])  # log10(801)
 # browse: AH categories with counts, filters, slot from the tooltip
 br = j("/api/browse?listed=0")
 cats = {c["name"]: c for c in br["categories"]}

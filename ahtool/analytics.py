@@ -847,7 +847,10 @@ def _item_profs(conn, ctx):
 
 # ---------------------------------------------------------------- deals
 
-def deals(conn, cfg=None, threshold=None, min_value=0, reason="", realm=None, limit=500, include_low=False):
+def deals(conn, cfg=None, threshold=None, min_value=0, reason="", realm=None, limit=5000, include_low=False):
+    """Items below market price (below_baseline, cheap_reagent) or below what a vendor pays (under_vendor).
+    score ranks both alike: how far below the reference price (market price, or the vendor's) times log10 of that
+    price, so a deal on a dear item ranks above the same discount on a cheap one; the higher of the two counts."""
     ctx = _ctx(conn, cfg, realm)
     thr = float(threshold if threshold is not None else _c(cfg, "deal_threshold", 0.25))
     min_value = int(min_value or 0)
@@ -887,6 +890,8 @@ def deals(conn, cfg=None, threshold=None, min_value=0, reason="", realm=None, li
         if max(price, base or 0) < min_value:
             continue
         score = (disc or 0) * math.log10((base or 0) + 1) if below else 0.0
+        if vprofit:  # (before: 0, so every vendor deal sank to the bottom of the page's default sort)
+            score = max(score, vprofit / it["vendor_sell"] * math.log10(it["vendor_sell"] + 1))
         out.append(({"item_id": iid, "name": _name(ctx, iid), "quality": _quality(ctx, iid),
                      "price": price, "baseline": _round(base, 1), "discount": _round(disc),
                      "available": avail, "days_of_data": ctx.ndays.get(iid, 0),

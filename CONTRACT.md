@@ -135,7 +135,8 @@ Python API exported by DATA agent:
     reagents:[{item_id,name,quality,count,unit_price,source,total,is_deal}], cost,cost_complete,sell,vendor_value,sell_source,profit,margin,sell_available}`
   (name = created item name or spell name)
 - `GET /api/deals?threshold=0.25&min_value=0&reason=` → `[{item_id,name,quality,price,baseline,discount,available,days_of_data,
-   reasons:[..], vendor_profit, professions:[..], score}]`
+   reasons:[..], vendor_profit, professions:[..], score}]` – score: discount below market price (or below the
+   vendor price, whichever is higher) × log10(that price); all deals, at most 5000
 - `GET /api/items/table?listed=1` → `{realm, latest_date, items:[{item_id,name,quality,class_id,class_name,item_level,
    price,available,last_date,stale,source,baseline,discount,avg7,change7,min30,max30,volatility,avail14,days_of_data,
    listed_value,vendor_sell,confidence,price_flag}]}` – every item with a current price (`listed=0`: also stale ones)
