@@ -209,7 +209,7 @@ input { font: inherit; color: inherit; }
 .scrim { display: none; }
 
 /* ---------------------------------------------------------------- search */
-.search { position: relative; flex: 1; max-width: 520px; }
+.search { position: relative; flex: 1; min-width: 0; max-width: 520px; }
 .search input {
   width: 100%; height: 38px;
   padding: 0 38px 0 36px;
@@ -278,7 +278,8 @@ input { font: inherit; color: inherit; }
 .icon-btn:hover { color: var(--accent); border-color: var(--border-strong); }
 
 /* ---------------------------------------------------------------- page bits */
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.page-head > :first-child { flex: 1 1 320px; min-width: 0; }
 .lead { margin: 6px 0 0; color: var(--text-2); max-width: 760px; }
 .crumbs { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
 .crumbs a { color: var(--text-2); }
@@ -617,7 +618,7 @@ tr.open .chev { transform: rotate(90deg); color: var(--accent); }
 .btn.done { border-color: var(--up); color: var(--up); }
 .icon-btn-sm { width: 30px; height: 30px; font-size: 15px; border-radius: 8px; }
 .spacer { flex: 1; }
-.head-actions { display: flex; gap: 8px; flex-wrap: wrap; flex: none; }
+.head-actions { display: flex; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; }
 .text-in {
   height: 34px; padding: 0 11px; background: var(--surface-2); border: 1px solid var(--border-strong);
   border-radius: 9px; outline: none; width: 100%; min-width: 0;
@@ -1281,3 +1282,12 @@ button.sr-row { width: 100%; border: 0; background: transparent; text-align: lef
 .br-lvl { min-width: 0; }
 .row-stale td { opacity: 0.6; }
 .dt td.nowrap { white-space: nowrap; }
+
+/* Short screens (a phone on its side): the whole sidebar scrolls instead of a small window in the menu, and the
+   brand and status take less room. */
+@media (max-height: 520px) {
+  .sidebar { overflow-y: auto; overscroll-behavior: contain; padding-top: 10px; padding-bottom: 10px; }
+  .sidebar .nav { flex: none; overflow: visible; }
+  .brand { padding-bottom: 10px; }
+  .nav a { padding-top: 6px; padding-bottom: 6px; }
+}
