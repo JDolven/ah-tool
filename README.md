@@ -177,7 +177,8 @@ scans. **What never leaves it** – your posting history, AH mail (sales, purcha
 professions, shopping list, watchlist, alerts, settings and the paths in config.json. In the full scans the name of
 the scanning character is removed, and every auction or sale posted by one of *your* characters gets a blank seller,
 so nobody can tell which auctions are yours. Your characters are found from your scans, your own auctions and your
-AH mail; add alts the logger has never seen to `sync_hide_sellers`. `python -m ahtool.sync --dry-run` shows the
+AH mail; add alts the logger has never seen to `sync_hide_sellers`, or set it
+to `["*"]` to blank every seller name, so no list has to be kept. `python -m ahtool.sync --dry-run` shows the
 batches it would send and which names it masks. What is pushed is decided by explicit column lists in
 `ahtool/sync.py`, so new local data stays local until someone adds it there on purpose.
 
@@ -235,7 +236,7 @@ so config.json, keys and data never end up in them. By hand: `python -m ahtool.d
 ```json
 "sync_url": "https://ah.example.net",
 "sync_token": "<the same token>",
-"sync_hide_sellers": ["MyBankAlt"]
+"sync_hide_sellers": ["*"]
 ```
 
 and restart `start.bat`. It pushes at start and a few seconds after each import (only what is new). By hand:

@@ -136,6 +136,10 @@ for t in ("postings", "my_mail", "my_auctions", "my_professions", "known_recipes
 check(w.execute("SELECT COUNT(*) FROM ah_scans WHERE char<>''").fetchone()[0] == 0, "scan char blanked")
 owners = {r[0] for r in w.execute("SELECT owner FROM ah_auctions UNION SELECT owner FROM ah_sales")}
 check("Me" not in owners and "Altsy-PvP" not in owners and "Alice" in owners, "own sellers masked %s" % owners)
+for star in (["*"], "*"):
+    own_all = sync.own_names(lconn, {"sync_hide_sellers": star})
+    check([sync._mask(o, own_all) for o in ("Alice", "Bob-PvP", "", None)] == [""] * 4,
+          "sync_hide_sellers %r blanks every seller" % (star,))
 dump = b"".join(bytes(str(r), "utf-8") for t in [r[0] for r in w.execute(
     "SELECT name FROM sqlite_master WHERE type='table'")] for r in w.execute("SELECT * FROM %s" % t))
 for secret in (b"SecretBuyer", b"Me'", b"Altsy", b"secret\\\\path", b"Other"):

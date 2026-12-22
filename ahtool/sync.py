@@ -12,7 +12,7 @@ Never:    postings (Auctionator posting history), my_mail, my_auctions, my_profe
           shopping_list, watchlist, alerts, settings, paths from config.json.
 Masked:   ah_scans.char is blanked, and the seller name of every auction/sale posted by one of the pusher's own
           characters is blanked (""), so the web version cannot tell which auctions are whose. The characters are
-          taken from the scans, own auctions and AH mail on that PC, plus `sync_hide_sellers` in its config.json.
+          taken from the scans, own auctions and AH mail on that PC, plus `sync_hide_sellers` in its config.json ("*" = every seller).
 
 Merging (server): every key's prices are kept apart (price_daily_src, price_current_src); price_daily shows the
 lowest low / highest high / highest available over all keys per realm+item+day, price_current the newest observation
@@ -244,7 +244,7 @@ def _meta_int(v, lim):
 # ================================================================ client (local app)
 
 def own_names(conn, cfg):
-    """Lower-cased names of your own characters (without realm suffix)."""
+    """Lower-cased names of your own characters (without realm suffix); "*" in sync_hide_sellers masks every seller."""
     names = set()
     for q in ("SELECT DISTINCT char FROM ah_scans", "SELECT DISTINCT char FROM my_auctions",
               "SELECT DISTINCT char FROM my_mail"):
@@ -264,7 +264,7 @@ def _base_name(name):
 
 
 def _mask(owner, own):
-    if owner and _base_name(owner) in own:
+    if owner and ("*" in own or _base_name(owner) in own):
         return ""
     return owner or ""
 
@@ -2013,7 +2013,9 @@ def main(argv=None):
                                                       size / 1024))
             if remote.get("you"):
                 print("The web version knows this PC as: %s" % remote["you"])
-            print("Your characters (masked as seller): %s" % (", ".join(sorted(own_names(conn, cfg))) or "none"))
+            own = own_names(conn, cfg)
+            print("Your characters (masked as seller): %s"
+                  % ("every seller is masked (*)" if "*" in own else ", ".join(sorted(own)) or "none"))
             return 0
         if not a.pull_only:
             print("Pushed: %s" % _summary(push(conn, cfg, full=a.full)))

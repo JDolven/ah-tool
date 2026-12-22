@@ -496,5 +496,5 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
   `not sync.current_is_future(p.last_day, p.updated_at) and (p.last_day, p.updated_at) > (last_day, mtime)`, and compares
   file_mtime only with non-NULL rows; market.py never diffs against or prunes own raw because of source='web' scans;
   push never sends source='web' scans.
-- Local: config `sync_url`, `sync_token`, `sync_hide_sellers`, `sync_pull` (true), `sync_pull_minutes` (5); `run.py`
+- Local: config `sync_url`, `sync_token`, `sync_hide_sellers` (names, or "*" = every seller), `sync_pull` (true), `sync_pull_minutes` (5); `run.py`
   runs `sync.Syncer` (push 8 s after an import, then pull; pull on a timer; alerts + page refresh after a pull).
