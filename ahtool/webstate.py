@@ -11,6 +11,7 @@ The tables that hold your own trades (postings, my_mail, my_auctions) are shadow
 a database that somehow contained them would serve nothing from them.
 """
 import json
+import math
 
 from . import userstate
 
@@ -38,7 +39,7 @@ ALERTSTATE = "alertstate:"
 
 
 def _int(v, lo=-INT_MAX, hi=INT_MAX):
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):  # JSON 1e999 is inf
         return None
     v = int(v)
     return v if lo <= v <= hi else None
@@ -124,7 +125,7 @@ def _valid_setting(conn, k, v):
         if not isinstance(v, bool):
             raise userstate.Invalid(k)
         return {k: v}
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
         raise userstate.Invalid(k)
     if k == "shopping_max_markup":
         if v > 10:

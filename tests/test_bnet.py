@@ -152,6 +152,11 @@ market.apply_sell(conn)
 check(conn.execute("SELECT vendor_sell FROM items WHERE id=281657").fetchone()[0] == 0,
       "also over the game's own GetItemInfo price")
 check(bnet.apply_items(conn) == 0, "applying again changes nothing (also unsellable)")
+with conn:  # the web version has no item_sell rows: re-pricing and zeroing it again must not count as a change
+    conn.execute("DELETE FROM item_sell WHERE id=281657")
+check([bnet.apply_items(conn) for _ in range(2)] == [0, 0]
+      and conn.execute("SELECT vendor_sell FROM items WHERE id=281657").fetchone()[0] == 0,
+      "an unsellable item without a game price: still nothing changes, vendor price stays 0")
 
 # ---------------------------------------------------------------- house snapshots
 s = bnet.settings({"bnet_client_id": "a", "bnet_client_secret": "b", "bnet_houses": {"Alliance": 110}})

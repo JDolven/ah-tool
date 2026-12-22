@@ -187,6 +187,10 @@ check(s["totals"]["sold"] == 40 and s["totals"]["avg_unit"] == 100, "sales %s" %
 a = market.activity(conn, cfg)
 check(a["items"] and a["items"][0]["item_id"] == 2589 and a["items"][0]["sold"] == 40, "activity %s" % a["items"])
 check(a["sellers"] and a["sellers"][0]["owner"] == "Bob", "sellers %s" % a["sellers"])
+since = market._since(7)
+cov = market._scan_coverage(conn, None, since)
+check(cov["scan_pairs"] == conn.execute("SELECT COUNT(DISTINCT scan_id) FROM ah_sales WHERE ts>=?",
+                                        (since,)).fetchone()[0] == 1 and cov["days_observed"] == 1, "coverage %s" % cov)
 
 my = market.my_market(conn, cfg)
 check(my["totals"]["sold_net"] == 1900 and my["totals"]["expired"] == 1, "my totals %s" % my["totals"])

@@ -2,6 +2,7 @@
 Run: python tests/test_server_security.py"""
 import gzip
 import http.client
+import io
 import json
 import os
 import socket
@@ -694,6 +695,70 @@ except ValueError:
     check(True, "AHTOOL_TRUSTED_PROXIES with a host name refused")
 for s_ in (xsrv, ysrv, zsrv):
     s_.shutdown()
+
+# ---------------------------------------------------------------- bad numbers are the caller's error, not a 500
+wp = wsrv.server_address[1]
+for path_, want in (("/api/leveling/5", 400), ("/api/leveling/999", 404), ("/api/leveling/8?mode=zzz", 400),
+                    ("/api/leveling/8?start=1e999", 400), ("/api/leveling/8?start=-5", 400),
+                    ("/api/item/99999999999999999999", 400), ("/api/item/99999999999999999999/market", 400)):
+    r_ = req(wp, "GET", path_)
+    check(r_[0] == want, "%s -> %d (%s)" % (path_, want, r_[0]))
+r_ = req(wp, "POST", "/api/x", b'{"m":"GET","p":"/api/status","s":{"watch":{"5":{"max_price":1e999}},'
+         b'"settings":{"notify_vendor_flip_min":1e999}}}', {"Content-Type": "application/json"})
+check(r_[0] == 200, "infinity in the browser state is dropped, not a 500 (%s)" % r_[0])
+
+# ---------------------------------------------------------------- control characters never reach the log raw
+err_, sys.stderr = sys.stderr, io.StringIO()
+try:
+    raw_exchange(wp, b"GET /\x1b[31mFORGED\x9b HTTP/1.0\r\n\r\n", 2)
+    logged = sys.stderr.getvalue()
+finally:
+    sys.stderr = err_
+check("FORGED" in logged and "\x1b" not in logged and "\x9b" not in logged and "\\x1b" in logged,
+      "control characters are escaped in the log %r" % logged)
+
+# ---------------------------------------------------------------- heavy answers: computed once, one at a time
+calls, running, most = [], [0], [0]
+real_activity = server.market.activity
+
+
+def slow_activity(conn, cfg, days=7, limit=100, realm=None):
+    calls.append(days)
+    running[0] += 1
+    most[0] = max(most[0], running[0])
+    time.sleep(0.2)
+    running[0] -= 1
+    return {"days": days, "items": list(range(limit))}
+
+
+server.market.activity = slow_activity
+try:
+    got = []
+    ths = [threading.Thread(target=lambda d=d: got.append(req(wp, "GET", "/api/market/activity?days=%d" % d)[0]))
+           for d in (7, 7, 7, 5, 6, 10, 14)]
+    for t_ in ths:
+        t_.start()
+    for t_ in ths:
+        t_.join()
+    check(got == [200] * 7 and sorted(calls) == [7, 14] and most[0] == 1,
+          "7 requests, 2 periods: each computed once, never two at a time %s %s %s" % (got, calls, most))
+    for d_ in (-3, 0, 31, 3650, 10 ** 25):
+        req(wp, "GET", "/api/market/activity?days=%d&limit=-1" % d_)
+    check(set(calls) == {3, 7, 14, 30} and len(calls) == 4, "any other period is one of the four %s" % calls)
+    server.analytics.invalidate()
+    req(wp, "GET", "/api/market/activity?days=7")
+    check(calls.count(7) == 2, "new data -> computed again %s" % calls)
+    old_wait, server.HEAVY_WAIT = server.HEAVY_WAIT, 0.05
+    server.analytics.invalidate()
+    t_ = threading.Thread(target=req, args=(wp, "GET", "/api/market/activity?days=7"))
+    t_.start()
+    time.sleep(0.08)
+    r_ = req(wp, "GET", "/api/market/activity?days=14")
+    t_.join()
+    server.HEAVY_WAIT = old_wait
+    check(r_[0] == 503, "too long a wait -> 503, retry (%s)" % r_[0])
+finally:
+    server.market.activity = real_activity
 
 for s in (lsrv, wsrv, bsrv, csrv, psrv, tsrv, usrv):
     s.shutdown()

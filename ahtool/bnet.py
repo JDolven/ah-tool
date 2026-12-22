@@ -303,6 +303,9 @@ def apply_items(conn):
         ensure_schema(conn)
         have_sell = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_sell'").fetchone()
         skip = "AND id NOT IN (SELECT id FROM item_sell)" if have_sell else ""
+        # not the items no vendor buys: re-pricing them only for apply_unsellable to zero them again counted as a
+        # change every round, which dropped the analytics cache every 10 minutes
+        buyable = " AND id NOT IN (SELECT id FROM bnet_item_sellable WHERE sellable=0)"
         before = conn.execute("SELECT total_changes()").fetchone()[0]
         # custom Forever items the static data has no name for (in recipes or on the AH): Blizzard's name
         conn.execute("INSERT OR IGNORE INTO items(id, name, quality) SELECT b.id, b.name, b.quality FROM bnet_items b "
@@ -313,7 +316,7 @@ def apply_items(conn):
                      "WHERE (name IS NULL OR name='') AND id IN (SELECT id FROM bnet_items WHERE name IS NOT NULL)")
         conn.execute("UPDATE items SET vendor_sell=(SELECT b.sell FROM bnet_items b WHERE b.id=items.id) "
                      "WHERE id IN (SELECT id FROM bnet_items WHERE sell IS NOT NULL) %s AND vendor_sell "
-                     "IS NOT (SELECT b.sell FROM bnet_items b WHERE b.id=items.id)" % skip)
+                     "IS NOT (SELECT b.sell FROM bnet_items b WHERE b.id=items.id)" % (skip + buyable))
         conn.execute("UPDATE items SET vendor_buy=(SELECT b.buy / b.buy_qty FROM bnet_items b WHERE b.id=items.id) "
                      "WHERE id IN (SELECT id FROM bnet_items WHERE buy > 0 AND buy_qty > 0) AND "
                      "vendor_buy IS NOT (SELECT b.buy / b.buy_qty FROM bnet_items b WHERE b.id=items.id)")
@@ -327,7 +330,7 @@ def apply_items(conn):
                      "WHERE b.id=item_tooltip.id) "
                      "WHERE id IN (SELECT id FROM bnet_items WHERE sell IS NOT NULL) %s AND "
                      "json_valid(data) AND COALESCE(json_extract(data, '$.sell_price'), 0) IS NOT "
-                     "(SELECT b.sell FROM bnet_items b WHERE b.id=item_tooltip.id)" % skip)
+                     "(SELECT b.sell FROM bnet_items b WHERE b.id=item_tooltip.id)" % (skip + buyable))
         changed += apply_unsellable(conn)
         conn.commit()
         return changed

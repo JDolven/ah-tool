@@ -61,6 +61,11 @@ MAX_CONN_PER_IP = int(os.environ.get("AHTOOL_MAX_PER_IP") or 16)  # web version,
 # Behind a trusted reverse proxy the per-address cap applies to the X-Forwarded-For address; every TCP peer (the
 # proxy itself, or anyone reaching the backend port directly) still gets this larger cap on connections.
 MAX_CONN_PER_PROXY = int(os.environ.get("AHTOOL_MAX_PER_PROXY") or 64)
+HEAVY_TTL = 1800             # seconds a heavy answer (_HeavyCache) is kept while no new data arrives
+HEAVY_WAIT = 25              # seconds a request waits for its turn to compute one before it is told 503
+HEAVY_MAX = 64               # answers kept
+ACTIVITY_DAYS = (3, 7, 14, 30)  # the periods the Market Activity page offers; others are rounded up to one of them
+ACTIVITY_ROWS = 500
 UNSAFE_METHODS = ("POST", "PUT", "DELETE")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 _CL_RE = re.compile(r"[0-9]{1,15}")
@@ -199,15 +204,65 @@ class TooLarge(BadRequest):
     pass
 
 
+class Busy(Exception):
+    pass
+
+
+class _HeavyCache:
+    """Web version: answers that take seconds to compute (Market Activity, Market Report) and are the same for every
+    visitor. Computed one at a time - a visitor asking for many of them waits in line instead of taking the CPU from
+    everyone else - and kept until the data changes (`marker`) or HEAVY_TTL has passed (their period follows the
+    clock). Callers must keep the number of distinct keys small: a key a visitor can vary freely is no cache."""
+
+    def __init__(self):
+        self._lock = threading.Lock()          # guards _data
+        self._compute = threading.Lock()       # one computation at a time
+        self._marker, self._data = None, {}
+
+    def _hit(self, marker, key):
+        with self._lock:
+            if marker != self._marker:
+                return None
+            hit = self._data.get(key)
+            return hit if hit and time.monotonic() - hit[0] < HEAVY_TTL else None
+
+    def get(self, marker_fn, key, fn):
+        hit = self._hit(marker_fn(), key)
+        if hit:
+            return hit[1]
+        if not self._compute.acquire(timeout=HEAVY_WAIT):
+            raise Busy("busy, retry")
+        try:
+            marker = marker_fn()  # read before computing: data that arrives meanwhile makes this answer outdated
+            hit = self._hit(marker, key)
+            if hit:  # computed by the request we waited for
+                return hit[1]
+            res = fn()
+            with self._lock:
+                if marker != self._marker or len(self._data) >= HEAVY_MAX:
+                    self._marker, self._data = marker, {}
+                self._data[key] = (time.monotonic(), res)
+            return res
+        finally:
+            self._compute.release()
+
+
+# Control characters in a request line must not reach the log raw (forged lines, terminal escapes); the standard
+# library's log_message does the same.
+_LOG_ESCAPE = {c: "\\x%02x" % c for c in list(range(0x20)) + list(range(0x7f, 0xa0))}
+
+
 def _leveling_args(qs):
     def num(k, d):
         try:
             return int(float(qs.get(k, d)))
-        except ValueError:
+        except (ValueError, OverflowError):
             raise BadRequest("%s must be a number" % k)
     mode = qs.get("mode", "baseline")
     recover = qs.get("recover", "sell")
     sources = qs.get("sources", "trainer")
+    if mode not in ("baseline", "current"):
+        raise BadRequest("mode must be baseline or current")
     if recover not in ("sell", "vendor", "none"):
         raise BadRequest("recover must be sell, vendor or none")
     if sources not in ("trainer", "all"):
@@ -261,6 +316,19 @@ def share_base(cfg, web):
         return None
     host = u.hostname + (":%d" % u.port if u.port else "")
     return "https://%s%s" % (host, u.path.rstrip("/"))
+
+
+def _plan(conn, cfg, prof_id, qs):
+    """leveling.plan for a request: a profession without recipes (Herbalism) or a bad range is the caller's error."""
+    lv = _leveling()
+    if prof_id not in analytics.PROFESSIONS:
+        raise NotFound("unknown profession")
+    if prof_id in lv.GATHERING:
+        raise BadRequest("%s has no craftable recipes" % analytics.PROFESSIONS[prof_id][0])
+    args = _leveling_args(qs)
+    if not (0 <= args["start"] <= lv.SKILL_MAX and 0 <= args["target"] <= lv.SKILL_MAX):
+        raise BadRequest("start and target must be 0-%d" % lv.SKILL_MAX)
+    return lv.plan(conn, cfg, prof_id, **args)
 
 
 def _leveling():
@@ -435,6 +503,14 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
     if trusted_nets and not trust_hops:
         trust_hops = 1  # naming the proxies means there is one in front
     per_ip_cap = MAX_CONN_PER_IP
+    heavy = _HeavyCache()
+
+    def shared(conn, key, fn):
+        """fn()'s answer, on the web version through the heavy cache; the local app has one user and computes."""
+        if not web:
+            return fn()
+        return heavy.get(lambda: (analytics.generation(), conn.execute("SELECT MAX(id) FROM main.ingests").fetchone()[0]),
+                         key, fn)
     # every TCP peer: the normal cap, or behind a proxy (all visitors share its address) the larger proxy cap
     per_peer_cap = MAX_CONN_PER_PROXY if trust_hops else MAX_CONN_PER_IP
 
@@ -518,7 +594,7 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
         def log_message(self, fmt, *args):
             if web and getattr(self, "path", None) == "/healthz":
                 return
-            sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+            sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), (fmt % args).translate(_LOG_ESCAPE)))
 
         def send_error(self, code, message=None, explain=None):
             """Errors BaseHTTPRequestHandler answers itself (bad request line, unknown method, header too long, ...):
@@ -798,6 +874,10 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                 self._json({"error": str(e.args[0]) if e.args else "not found"}, 404)
             except BadRequest as e:
                 self._json({"error": str(e)}, 400)
+            except Busy as e:
+                self._busy(str(e))
+            except OverflowError:  # an id or number beyond what SQLite (or int) can hold
+                self._json({"error": "number out of range"}, 400)
             except Exception:  # noqa
                 traceback.print_exc()
                 self._json({"error": "internal server error"}, 500)
@@ -872,6 +952,10 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                 self._json({"error": str(e)}, 400)
             except KeyError as e:
                 self._json({"error": str(e.args[0]) if e.args else "not found"}, 404)
+            except Busy as e:
+                self._busy(str(e))
+            except OverflowError:
+                self._json({"error": "number out of range"}, 400)
             except Exception:  # noqa
                 traceback.print_exc()
                 self._json({"error": "internal server error"}, 500)
@@ -1023,7 +1107,7 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                 m = re.fullmatch(r"/api/leveling/(\d+)/to-shopping", path)
                 if m:
                     lv = _leveling()
-                    plan = lv.plan(conn, cfg, int(m.group(1)), **_leveling_args(qs))
+                    plan = _plan(conn, cfg, int(m.group(1)), qs)
                     pairs = lv.plan_to_shopping(plan)
                     n = 0
                     with conn:
@@ -1061,7 +1145,7 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                 raise NotFound("unknown endpoint")
             m = re.fullmatch(r"/api/leveling/(\d+)", path)
             if m:
-                return _leveling().plan(conn, cfg, int(m.group(1)), **_leveling_args(qs))
+                return _plan(conn, cfg, int(m.group(1)), qs)
             m = re.fullmatch(r"/api/recipe/(\d+)/trend", path)
             if m:
                 try:
@@ -1136,7 +1220,13 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                     limit = int(qs.get("limit", 100))
                 except ValueError:
                     raise BadRequest("days/limit must be numbers")
-                return market.activity(conn, cfg, days, limit, realm)
+                limit = max(1, min(limit, ACTIVITY_ROWS))
+                if not web:
+                    return market.activity(conn, cfg, days, limit, realm)
+                days = next((d for d in ACTIVITY_DAYS if d >= days), ACTIVITY_DAYS[-1])
+                res = shared(conn, ("activity", realm, days),
+                             lambda: market.activity(conn, cfg, days, ACTIVITY_ROWS, realm))
+                return dict(res, items=res["items"][:limit])
             if path == "/api/browse":
                 from . import browse
                 return browse.browse(conn, cfg, realm, qs.get("class"), qs.get("sub"), qs.get("slot") or None,
@@ -1148,7 +1238,7 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                 if date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
                     raise BadRequest("date must be YYYY-MM-DD")
                 try:
-                    return report.daily(conn, cfg, date, realm)
+                    return shared(conn, ("report", realm, date), lambda: report.daily(conn, cfg, date, realm))
                 except ValueError as e:
                     raise NotFound(str(e))
             if path == "/api/market/my":

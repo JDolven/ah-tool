@@ -758,9 +758,12 @@ def _scan_coverage(conn, realm, since):
         q += " AND realm=?"
         args.append(realm)
     n, a, b = conn.execute(q, args).fetchone()
-    pairs = conn.execute("SELECT COUNT(DISTINCT scan_id) FROM ah_sales WHERE ts>=?", (since,)).fetchone()[0]
-    days = len({_day(t) for (t,) in conn.execute("SELECT DISTINCT ts FROM ah_sales WHERE ts>=?", (since,))})
-    return {"scans": n or 0, "scan_pairs": pairs or 0, "days_observed": days, "first_ts": a, "last_ts": b}
+    # Every sale row of a scan carries the scan's own ts, so one row per scan tells whether it has sales in the
+    # period: reading them all took 5 s with 13 million sales.
+    seen = [t for (t,) in conn.execute(
+        "SELECT (SELECT a.ts FROM ah_sales a WHERE a.scan_id=s.id LIMIT 1) FROM ah_scans s") if t is not None and t >= since]
+    return {"scans": n or 0, "scan_pairs": len(seen), "days_observed": len({_day(t) for t in seen}), "first_ts": a,
+            "last_ts": b}
 
 
 def item_market(conn, cfg, item_id, qty=None, days=14, realm=None):

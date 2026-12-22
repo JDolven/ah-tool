@@ -74,6 +74,11 @@ def invalidate():
         _cache.clear()
 
 
+def generation():
+    """Changes with every invalidate(): part of the key of anything cached outside this module."""
+    return _generation
+
+
 def _web_default_realm(conn):
     """Web version (a database that receives sync pushes): the realm the owner pushed last, else the realm with the
     most current prices. Never the newest ingest row: every contributor's push writes one. None in the local app."""
