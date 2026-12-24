@@ -43,6 +43,7 @@ them: the consumer's cost_total is reduced by reuse_saving and the producer's re
 import bisect
 import json
 import math
+import sqlite3
 import threading
 
 from . import analytics
@@ -150,6 +151,24 @@ def teaches_map(conn):
     return out
 
 
+def recipe_items_map(conn, prof_id):
+    """{spell_id: ([items seen on the AH], [items never seen])} from the Forever client's recipe items (recipe_items).
+    The client does not say whether the trainer teaches the recipe as well. An item that has been on the AH is a real
+    drop, so its recipe counts as item-taught; one never seen may just be unused, so its recipe stays a trainer recipe
+    but is marked `source_unsure`."""
+    try:
+        rows = conn.execute("SELECT ri.spell_id, ri.item_id FROM recipe_items ri JOIN recipes r ON r.spell_id=ri.spell_id "
+                            "WHERE r.profession_id=? ORDER BY 1, 2", (prof_id,)).fetchall()
+        seen = {r[0] for r in conn.execute("SELECT DISTINCT item_id FROM price_current WHERE item_id IN "
+                                           "(SELECT item_id FROM recipe_items)")}
+    except sqlite3.OperationalError:  # a database from before the table
+        return {}
+    out = {}
+    for sid, iid in rows:
+        out.setdefault(sid, ([], []))[0 if iid in seen else 1].append(iid)
+    return out
+
+
 def chance(s, mn, lo, hi):
     """Skill-up chance at skill s (0 when unusable)."""
     if s < max(mn or 0, 1) or s >= hi:
@@ -170,7 +189,7 @@ def colour_ok(mn, lo, hi):
 class _Rec:
     __slots__ = ("sid", "name", "created", "num", "mn", "lo", "hi", "reagents", "teach_items",
                  "known", "free", "fixed", "fixed_item", "colour", "recover", "rec_conf", "rec_src",
-                 "ah_unit", "vend_unit", "rest_src")
+                 "ah_unit", "vend_unit", "rest_src", "unsure")
 
 
 def _point_key(net, ch):
@@ -363,6 +382,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             reag.setdefault(sid, []).append((iid, cnt))
     known = {r[0]: r[1] for r in conn.execute("SELECT spell_id, known FROM known_recipes")}
     teaches = teaches_map(conn)
+    forever_items = recipe_items_map(conn, prof_id)
 
     buy_cache = {}
     left_out = set()  # items whose AH price is below min_confidence
@@ -392,8 +412,12 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
         r.mn, r.lo, r.hi = max(mn or 0, 1), lo or 0, hi or 0
         r.name = (iname(created) if created else None) or sname or ("Spell #%d" % sid)
         r.reagents = reag.get(sid, [])
-        r.teach_items = teaches.get(sid, [])
         r.known = known.get(sid)
+        r.teach_items = teaches.get(sid, [])
+        r.unsure = False
+        if not r.teach_items and sid in forever_items:
+            r.teach_items, unseen = forever_items[sid]
+            r.unsure = bool(unseen) and not r.teach_items and r.known != 1
         r.colour = colour_ok(mn, lo, hi)
         r.fixed, r.fixed_item = 0, None
         if not r.reagents:
@@ -784,7 +808,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             "rest_source": r.rest_src if r.created and recover != "none" else None,
             "_saving": saving, "_lost": 0.0, "kept": 0,
             "confidence": conf, "recipe_item": None if r.free else r.fixed_item,
-            "cooldown_h": cd_h.get(sid),
+            "cooldown_h": cd_h.get(sid), "source_unsure": r.unsure,
             "reagents": rl,
         })
         i = j
@@ -812,7 +836,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             ent = sub.setdefault(csid, {"spell_id": csid, "name": cr.name, "item_id": iid,
                                         "quality": iqual(iid), "num_created": cr.num,
                                         "need": 0, "crafts": 0, "unit_cost": None, "_e": e,
-                                        "cooldown_h": cd_h.get(csid)})
+                                        "cooldown_h": cd_h.get(csid), "source_unsure": cr.unsure})
             ent["need"] += qty
             ent["crafts"] += crafts
             ent["_e"] = min(ent["_e"], e)
@@ -896,6 +920,11 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
                         % no_colour_in_range)
     if unpriced_items:
         warnings.append("%d recipe item(s) have no known price and were skipped." % unpriced_items)
+    unsure = {x["spell_id"] for x in steps + out["subcrafts"] if x.get("source_unsure")}
+    if unsure:
+        warnings.append("%d recipe(s) in this plan are marked \"source unsure\": the game also has a recipe item for "
+                        "them, never seen on the AH. Check that your trainer teaches them before you buy the "
+                        "materials." % len(unsure))
     if prof_id == 7:
         warnings.append("Mining is levelled mainly by mining ore nodes; this plan only covers smelting.")
     if excluded_spec:

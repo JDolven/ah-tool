@@ -141,7 +141,7 @@ export async function render(ctx) {
       <div class="field field-auto"><span class="field-label">Prices</span>${seg('mode', [['baseline', 'Market price', 'Median of the last 14 days – stable'], ['current', 'Current price', 'Lowest price in the latest scan']])}</div>
       <div class="field field-auto"><span class="field-label">Recover cost by</span>${seg('recover', [['sell', 'Selling on AH', 'Sell crafted items on the AH (after the 5% cut). Vendor price when sale data is thin.'], ['vendor', 'Vendor', 'Sell crafted items to an NPC'], ['none', 'Nothing', 'Ignore the value of crafted items']])}</div>
       <div class="field field-auto"><span class="field-label">Price confidence</span>${seg('min_confidence', [['low', 'All', 'Use every AH price, also thin or jumpy ones (marked in the plan)'], ['medium', 'Hide low', 'Leave out items with low-confidence prices: they are not bought, and crafted ones are vendored'], ['high', 'High only', 'Use only high-confidence AH prices (and vendor prices)']])}</div>
-      <div class="field field-auto"><span class="field-label">Recipes</span>${seg('sources', [['trainer', 'Trainer only'], ['all', 'Incl. recipe drops', 'Also use recipes taught by items; their AH price is added once']])}</div>
+      <div class="field field-auto"><span class="field-label">Recipes</span>${seg('sources', [['trainer', 'Trainer only', 'Leaves out recipes whose recipe item has been seen on the AH; recipes with an unclear source are marked'], ['all', 'Incl. recipe drops', 'Also use recipes taught by items; their AH price is added once']])}</div>
       <label class="toggle" title="Only recipes you know (set under My Professions) or that the trainer teaches at your skill"><input type="checkbox" id="lv-known" ${st.known_only ? 'checked' : ''}><span class="toggle-ui"></span> Known recipes only</label>
       <label class="toggle" title="Also use recipes on a cooldown (Salt Shaker, transmutes, Mooncloth …). One craft per cooldown, so they can take days or weeks – the plan says how long."><input type="checkbox" id="lv-cd" ${st.cooldowns ? 'checked' : ''}><span class="toggle-ui"></span> Include cooldown crafts</label>
       <label class="toggle" title="Crafted weapons and armour (greens, blues) are disenchanted when the materials are worth more than selling them – needs an enchanter (you or an alt). Uses the Classic disenchant tables."><input type="checkbox" id="lv-de" ${st.disenchant ? 'checked' : ''}><span class="toggle-ui"></span> Disenchant crafts</label>
@@ -428,7 +428,7 @@ function stepColumns(colors) {
       key: 'name',
       label: 'Recipe',
       sortable: false,
-      render: (r) => `${recipeName(r)}${isNum(r.recipe_item) ? ` <span class="tag-mini warn" title="This recipe is taught by an item you need to buy – see Recipes to buy">recipe to buy</span>` : ''}${cooldownTag(r.cooldown_h)}<div class="cell-sub">${skillRange(r.skill)}${chanceText(r.chance)}</div><div class="cell-sub show-sm"><strong>${num(r.crafts)}</strong> crafts · ≈ ${num(r.crafts_expected, 1)} expected</div>`,
+      render: (r) => `${recipeName(r)}${isNum(r.recipe_item) ? ` <span class="tag-mini warn" title="This recipe is taught by an item you need to buy – see Recipes to buy">recipe to buy</span>` : ''}${unsureTag(r.source_unsure)}${cooldownTag(r.cooldown_h)}<div class="cell-sub">${skillRange(r.skill)}${chanceText(r.chance)}</div><div class="cell-sub show-sm"><strong>${num(r.crafts)}</strong> crafts · ≈ ${num(r.crafts_expected, 1)} expected</div>`,
     },
     {
       key: 'crafts',
@@ -563,6 +563,10 @@ function depthText(r) {
   return `<div class="cell-sub warn-text" title="The AH can only absorb so many – the rest goes to the ${rest === 'vendor' ? 'vendor' : 'enchanter'}">AH ${num(r.ah_units || 0)} / ${rest} ${num(r.vendor_units)}</div>`;
 }
 
+function unsureTag(on) {
+  return on ? ' <span class="tag-mini warn" title="The game also has a recipe item for this, never seen on the AH – check that your trainer teaches it">source unsure</span>' : '';
+}
+
 function cooldownTag(h) {
   const t = cdText(h);
   return t ? ` <span class="tag-mini warn" title="One craft per ${esc(t)} – see the warnings for how long this takes">⏱ ${esc(t)} cooldown</span>` : '';
@@ -578,7 +582,7 @@ function subcraftsCard(list) {
         .map((x) => `<tr>
           <td>${x.item_id ? itemLink(x.item_id, x.name, x.quality) : `<span class="spell-name">${esc(x.name || '')}</span>`}${x.name && x.item_id ? '' : ''}</td>
           <td class="r">${num(x.need)}</td>
-          <td class="r">${num(x.crafts)}${isNum(x.num_created) && x.num_created > 1 ? ` <span class="muted">×${num(x.num_created)}</span>` : ''}${cooldownTag(x.cooldown_h)}</td>
+          <td class="r">${num(x.crafts)}${isNum(x.num_created) && x.num_created > 1 ? ` <span class="muted">×${num(x.num_created)}</span>` : ''}${unsureTag(x.source_unsure)}${cooldownTag(x.cooldown_h)}</td>
           <td class="r">${money(x.unit_cost)}</td>
         </tr>`)
         .join('')}</tbody>

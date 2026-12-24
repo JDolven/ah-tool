@@ -368,6 +368,46 @@ def test_milestones(conn):
     assert 1 in skills and 50 in skills and 75 in skills and 125 not in skills
 
 
+def test_forever_recipe_items(conn):
+    # Pants (102) have no `teaches`, but the Forever client has a recipe item for them
+    with conn:
+        conn.execute("INSERT INTO items(id,name,quality,vendor_sell) VALUES(3002,'Pattern: Pants',1,1)")
+        conn.execute("INSERT INTO recipe_items VALUES(102,3002)")
+    try:
+        # never on the AH: still used, but marked
+        pl = P(conn, start=40, target=50)
+        assert pl["steps"][0]["spell_id"] == 102 and pl["steps"][0]["source_unsure"] is True, pl["steps"]
+        assert any("source unsure" in w for w in pl["warnings"]), pl["warnings"]
+        # known: no doubt about the source
+        with conn:
+            conn.execute("INSERT INTO known_recipes VALUES(102,1)")
+        pl = P(conn, start=40, target=50)
+        assert pl["steps"][0]["source_unsure"] is False and not any("source unsure" in w for w in pl["warnings"])
+        with conn:
+            conn.execute("DELETE FROM known_recipes")
+        # seen on the AH: item-taught - out of the trainer plan, bought with sources=all
+        set_price(conn, 3002, 70, 5)
+        pl = P(conn, start=40, target=50)
+        assert not pl["steps"] and pl["unreachable_from"] == 40, pl["steps"]
+        pl = P(conn, start=40, target=45, sources="all")
+        assert all(s["source_unsure"] is False for s in pl["steps"])
+        with conn:
+            conn.execute("DELETE FROM item_tooltip")   # the robe becomes a trainer recipe
+            conn.execute("DELETE FROM recipes WHERE spell_id=103")
+        pl = P(conn, start=40, target=50, sources="all")
+        assert [x["item_id"] for x in pl["recipes_to_buy"]] == [3002] and pl["totals"]["recipes"] == 70, pl
+    finally:
+        with conn:
+            conn.execute("DELETE FROM recipe_items")
+            conn.execute("DELETE FROM items WHERE id=3002")
+            conn.execute("DELETE FROM price_current WHERE item_id=3002")
+            conn.execute("DELETE FROM price_daily WHERE item_id=3002")
+            conn.execute("INSERT OR REPLACE INTO recipes VALUES(103,8,2003,1,10,60,80)")
+            conn.execute("INSERT OR REPLACE INTO item_tooltip(id,icon,data) VALUES(3001,'x',?)",
+                         (json.dumps({"id": 3001, "name": "Pattern: Robe", "teaches": 103}),))
+        analytics.invalidate()
+
+
 def main():
     conn = build()
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

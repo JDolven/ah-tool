@@ -279,12 +279,13 @@ def _leveling_args(qs):
 
 def after_static(conn, cfg):
     """Web version, after a push of static data (and at startup): what the server knows better than the local app
-    that pushed it - Forever's recipe skill colours, craft yields and reagents, and Blizzard's vendor prices (bnet.apply_items; a local app's
+    that pushed it - Forever's recipe skill colours, craft yields, reagents and recipe items, and Blizzard's vendor prices (bnet.apply_items; a local app's
     may be from before a hotfix, e.g. Bottled Screams sold for 2g 50s until Dec 2026, 50s after). Failures are logged,
     never fatal."""
     forever_colours(conn, cfg)
     forever_yields(conn, cfg)
     forever_reagents(conn, cfg)
+    forever_recipe_items(conn, cfg)
     from . import disenchant
     disenchant.ensure_blocked(conn, cfg)
     from . import bnet
@@ -329,6 +330,18 @@ def forever_reagents(conn, cfg):
             return staticdata.apply_forever_reagents(conn, cfg)
     except Exception as e:  # noqa - the push itself succeeded
         print("Forever reagents not applied: %r" % (e,), flush=True)
+    return 0
+
+
+def forever_recipe_items(conn, cfg):
+    """Web version: which items teach which recipe on Forever (staticdata.apply_forever_recipe_items) - when as
+    forever_colours. A failure is logged, not fatal: the links stay as they were."""
+    from . import staticdata
+    try:
+        if conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]:
+            return staticdata.apply_forever_recipe_items(conn, cfg)
+    except Exception as e:  # noqa - the push itself succeeded
+        print("Forever recipe items not applied: %r" % (e,), flush=True)
     return 0
 
 

@@ -156,10 +156,11 @@ export function guideHtml(plan, meta) {
     const regs = (s.reagents || []).map((g) => `${n(g.count)}× ${item(g.item_id, g.name, g.quality)}`).join(', ');
     const made = s.num_created > 1 ? ` <span class="muted">(makes ${n(s.num_created)})</span>` : '';
     const buyRecipe = isNum(s.recipe_item) ? ' <span class="warn">(recipe must be bought)</span>' : '';
+    const unsure = s.source_unsure ? ' <span class="warn">(source unsure – check your trainer)</span>' : '';
     const cd = cdText(s.cooldown_h) ? ` <span class="warn">(${esc(cdText(s.cooldown_h))} cooldown)</span>` : '';
     const de = deNote(s) ? ` <span class="muted">${esc(deNote(s).trim())}</span>` : '';
     return `<tr><td class="ck"><i></i></td><td class="skill">${esc(s.from)}–${esc(s.to)}</td>
-      <td><b>${n(s.crafts)}×</b> ${s.created_item_id ? item(s.created_item_id, stepName(s), s.created_quality) : esc(stepName(s))}${made}${buyRecipe}${cd}${de}${regs ? `<div class="regs">each: ${regs}</div>` : ''}</td>
+      <td><b>${n(s.crafts)}×</b> ${s.created_item_id ? item(s.created_item_id, stepName(s), s.created_quality) : esc(stepName(s))}${made}${buyRecipe}${unsure}${cd}${de}${regs ? `<div class="regs">each: ${regs}</div>` : ''}</td>
       <td class="r hide-sm">${gold(s.cost_total)}</td><td class="r">${isNum(s.net_total) ? (s.net_total < 0 ? `<span class="profit">+${gold(-s.net_total)}</span>` : gold(s.net_total)) : '–'}</td></tr>`;
   }).join('');
 

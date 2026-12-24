@@ -117,6 +117,10 @@ with open(os.path.join(wcfg["cache_dir"], "SpellEffectCreateItem_9.9.9.csv"), "w
 RC = ["Reagent_%d" % k for k in range(8)] + ["ReagentCount_%d" % k for k in range(8)]
 with open(os.path.join(wcfg["cache_dir"], "SpellReagents_9.9.9.csv"), "w", encoding="utf-8") as f:
     f.write("ID,SpellID," + ",".join(RC) + "\n" + "1,1,2589" + ",0" * 7 + ",1" + ",0" * 7 + "\n")
+with open(os.path.join(wcfg["cache_dir"], "ItemEffect_9.9.9.csv"), "w", encoding="utf-8") as f:
+    f.write("ID,TriggerType,SpellID\n" + "7,6,2329\n8,0,2329\n" * 8)
+with open(os.path.join(wcfg["cache_dir"], "ItemXItemEffect_9.9.9.csv"), "w", encoding="utf-8") as f:
+    f.write("ID,ItemEffectID,ItemID\n" + "1,7,555001\n2,8,555002\n" * 8)
 # ... and Blizzard's vendor prices over the pushed ones (a local client may not have seen a hotfix yet)
 _bc = db.connect(web_path)
 bnet.ensure_schema(_bc)
@@ -130,6 +134,8 @@ w = sqlite3.connect(web_path)
 SKILL = "SELECT min_skill, low_skill, high_skill FROM recipes WHERE spell_id=2329"
 check(tuple(w.execute(SKILL).fetchone()) == (1, 40, 60) and tuple(lconn.execute(SKILL).fetchone()) == (1, 55, 75),
       "pushed recipes get Forever's skill colours on the server, the local app keeps its own")
+check([tuple(r) for r in w.execute("SELECT spell_id, item_id FROM recipe_items")] == [(2329, 555001)],
+      "... and Forever's recipe items (learn effects only)")
 YIELD = "SELECT num_created FROM recipes WHERE spell_id=2329"
 check(w.execute(YIELD).fetchone()[0] == 4 and lconn.execute(YIELD).fetchone()[0] != 4,
       "... and Forever's items per craft")

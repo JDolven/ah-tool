@@ -70,6 +70,8 @@ config.json:
   is ignored (`staticdata.apply_forever_yields`).
 - Reagents on Forever: `SpellReagents` of the same build (`Reagent_0..7`, `ReagentCount_0..7`), overriding AtlasLoot's
   (`staticdata.apply_forever_reagents`).
+- Recipe items on Forever: `ItemEffect` (`TriggerType` 6 = learn) joined with `ItemXItemEffect` of the same build ->
+  table `recipe_items(spell_id, item_id)` (`staticdata.apply_forever_recipe_items`).
 - Item names etc.: `https://wago.tools/db2/ItemSparse/csv?build=<wago_build>` (verified 200, ~8.5MB; columns include
   ID, Display_lang (name), OverallQualityID, SellPrice, BuyPrice, ItemLevel, VendorStackCount, MaxCount, Stackable…).
   Item class/subclass: `.../db2/Item/csv` (ClassID, SubclassID, IconFileDataID). Spell names: `.../db2/SpellName/csv`.
@@ -319,6 +321,9 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
   already exists in the tooltip data (see `ahtool/tooltipdata.py` / `item_tooltip` table `teaches`). sources="all" also
   allows item-taught recipes: it adds the recipe item's AH price (buy_price) once as a fixed cost, and lists it under
   `recipes_to_buy`. known_only=True means only recipes where known_recipes.known=1 or the trainer rule applies.
+  Recipes without `teaches` but with a Forever recipe item (`recipe_items`): item-taught when an item has ever been on
+  the AH (`price_current`, any realm); otherwise still a trainer recipe, but its steps and subcrafts carry
+  `source_unsure: true` and the plan has a warning - the client does not say whether the trainer teaches it too.
 - **Algorithm:** for each point s in [start, target) pick the recipe that minimises expected net cost for that point.
   Fixed recipe-item costs must be amortised sensibly: e.g. iterate (greedy with the fixed cost counted only when first
   chosen, then re-run with chosen recipes as already-bought until stable), or a DP over s with a small set of purchased

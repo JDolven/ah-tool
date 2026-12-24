@@ -203,6 +203,10 @@ def build_recipes(conn, cfg):
         apply_forever_reagents(conn, cfg)
     except Exception as ex:
         log("Forever reagents failed (keeping Classic's): %r" % (ex,))
+    try:
+        apply_forever_recipe_items(conn, cfg)
+    except Exception as ex:
+        log("Forever recipe items failed: %r" % (ex,))
 
 
 def forever_colours(mn, lo, hi, flo, fhi):
@@ -338,6 +342,42 @@ def reagents_current(conn, cfg):
     return (r[0] if r else "") == build
 
 
+def apply_forever_recipe_items(conn, cfg):
+    """recipe_items: which items teach which recipe on Forever (wago.tools ItemEffect with TriggerType 6 = "learn",
+    ItemXItemEffect), cfg["wago_forever_build"]. item_tooltip's `teaches` only knows Classic's recipe items, so
+    Forever's own recipes looked trainer-taught. That an item exists does not say the trainer lacks the recipe: the
+    planner decides what to make of it (leveling.recipe_items_map). Returns the number of links."""
+    build = (cfg or {}).get("wago_forever_build")
+    if not build:
+        return 0
+    effects = {}
+    with open(_download(cfg, "ItemEffect", build), "r", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            if _int(r.get("TriggerType"), -1) == 6:
+                effects[_int(r.get("ID"))] = _int(r.get("SpellID"))
+    if not effects:
+        raise ValueError("ItemEffect %s: no recipe items" % build)
+    recipes = {r[0] for r in conn.execute("SELECT spell_id FROM recipes")}
+    links = set()
+    with open(_download(cfg, "ItemXItemEffect", build), "r", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            sid, iid = effects.get(_int(r.get("ItemEffectID"))), _int(r.get("ItemID"))
+            if sid in recipes and iid > 0:
+                links.add((sid, iid))
+    with conn:
+        conn.execute("DELETE FROM recipe_items")
+        conn.executemany("INSERT INTO recipe_items VALUES(?,?)", sorted(links))
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('recipe_items', ?)", (build,))
+    log("Forever recipe items (%s): %d" % (build, len(links)))
+    return len(links)
+
+
+def recipe_items_current(conn, cfg):
+    build = (cfg or {}).get("wago_forever_build") or ""
+    r = conn.execute("SELECT value FROM meta WHERE key='recipe_items'").fetchone()
+    return (r[0] if r else "") == build
+
+
 def build_vendor_builtin(conn):
     """Builtin vendor list priced from items.vendor_buy (per unit). Never overrides auctionator_cache rows."""
     conn.execute("DELETE FROM vendor_items WHERE source='builtin'")
@@ -417,10 +457,10 @@ def ensure(conn, cfg, force=False):
                 rebuilt_items = rebuilt_items or table == "items"
             except Exception as ex:
                 log("%s build failed: %r" % (table, ex))
-    # Recipes built before Forever's skill colours, craft yields or reagents were read (or from another Forever build): rebuilt, so the Classic
+    # Recipes built before Forever's skill colours, craft yields, reagents or recipe items were read (or from another Forever build): rebuilt, so the Classic
     # values the colours are estimated from are AtlasLoot's again.
     if _count(conn, "recipes") and not (colours_current(conn, cfg) and yields_current(conn, cfg)
-                                          and reagents_current(conn, cfg)):
+                                          and reagents_current(conn, cfg) and recipe_items_current(conn, cfg)):
         try:
             build_recipes(conn, cfg)
         except Exception as ex:
