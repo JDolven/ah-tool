@@ -40,18 +40,20 @@ def log(*a):
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # the largest DB2 CSV (ItemSparse) is far below this
 
 
-def _download(cfg, table, build=None):
+def _download(cfg, table, build=None, query="", name=None):
+    """The CSV of a DB2 table, from the cache or wago.tools. query: extra URL parameters (a filter); such a partial
+    table needs its own cache `name`."""
     cache = cfg["cache_dir"]
     os.makedirs(cache, exist_ok=True)
     build = build or cfg["wago_build"]
-    dest = os.path.join(cache, "%s_%s.csv" % (table, build))
-    legacy = os.path.join(cache, "%s.csv" % table)
+    dest = os.path.join(cache, "%s_%s.csv" % (name or table, build))
+    legacy = os.path.join(cache, "%s.csv" % (name or table))
     if os.path.exists(dest) and os.path.getsize(dest) > 100:
         return dest
     if build == cfg["wago_build"] and os.path.exists(legacy) and os.path.getsize(legacy) > 1000:
         os.replace(legacy, dest)
         return dest
-    url = "https://wago.tools/db2/%s/csv?build=%s" % (table, build)
+    url = "https://wago.tools/db2/%s/csv?build=%s%s" % (table, build, query)
     log("downloading", url)
     req = urllib.request.Request(url, headers={"User-Agent": "ahtool/1.0"})
     tmp = dest + ".part"
@@ -193,6 +195,14 @@ def build_recipes(conn, cfg):
         apply_forever_colours(conn, cfg)
     except Exception as ex:
         log("Forever skill colours failed (keeping Classic's): %r" % (ex,))
+    try:
+        apply_forever_yields(conn, cfg)
+    except Exception as ex:
+        log("Forever craft yields failed (keeping Classic's): %r" % (ex,))
+    try:
+        apply_forever_reagents(conn, cfg)
+    except Exception as ex:
+        log("Forever reagents failed (keeping Classic's): %r" % (ex,))
 
 
 def forever_colours(mn, lo, hi, flo, fhi):
@@ -241,6 +251,90 @@ def apply_forever_colours(conn, cfg):
 def colours_current(conn, cfg):
     build = (cfg or {}).get("wago_forever_build") or ""
     r = conn.execute("SELECT value FROM meta WHERE key='recipe_colours'").fetchone()
+    return (r[0] if r else "") == build
+
+
+def apply_forever_yields(conn, cfg):
+    """Items made per craft as the Forever client has them (wago.tools SpellEffect, "create item" effects only;
+    cfg["wago_forever_build"], empty = keep AtlasLoot's Classic ones): Fire Oil and Stonescale Oil make 2 on Forever,
+    1 in Classic. A random yield (Variance: dynamite, bombs) is its average, EffectBasePointsF. Left alone: recipes
+    without such an effect, with a base of 0 (the client's "not set"), or whose effect makes another item than ours.
+    Returns the number of recipes changed."""
+    build = (cfg or {}).get("wago_forever_build")
+    if not build:
+        return 0
+    path = _download(cfg, "SpellEffect", build, "&filter%5BEffect%5D=exact:24", "SpellEffectCreateItem")
+    made = {}
+    seen = False
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            if _int(r.get("Effect")) != 24:
+                continue
+            seen = True
+            try:
+                n = float(r.get("EffectBasePointsF") or 0)
+            except ValueError:
+                continue
+            if math.isfinite(n) and n >= 1:
+                made[(_int(r.get("SpellID")), _int(r.get("EffectItemType")))] = n
+    if not seen:
+        raise ValueError("SpellEffect %s: no create-item rows" % build)
+    rows = []
+    for sid, created, num in conn.execute("SELECT spell_id, created_item_id, num_created FROM recipes").fetchall():
+        n = made.get((sid, created))
+        if n and n != num:
+            rows.append((n, sid))
+    conn.executemany("UPDATE recipes SET num_created=? WHERE spell_id=?", rows)
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('recipe_yields', ?)", (build,))
+    conn.commit()
+    log("Forever craft yields (%s): %d recipes changed" % (build, len(rows)))
+    return len(rows)
+
+
+def yields_current(conn, cfg):
+    build = (cfg or {}).get("wago_forever_build") or ""
+    r = conn.execute("SELECT value FROM meta WHERE key='recipe_yields'").fetchone()
+    return (r[0] if r else "") == build
+
+
+def apply_forever_reagents(conn, cfg):
+    """Recipe reagents as the Forever client has them (wago.tools SpellReagents, cfg["wago_forever_build"]; empty =
+    keep AtlasLoot's Classic ones): Elixir of Minor Defense takes a Silverleaf and a Peacebloom on Forever, two
+    Silverleaf in Classic. Recipes the client has no (complete) reagents for are left alone. Returns the number of
+    recipes changed."""
+    build = (cfg or {}).get("wago_forever_build")
+    if not build:
+        return 0
+    path = _download(cfg, "SpellReagents", build)
+    client = {}
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            d = {}
+            for k in range(8):
+                iid, n = _int(r.get("Reagent_%d" % k)), _int(r.get("ReagentCount_%d" % k))
+                if iid > 0:
+                    d[iid] = d.get(iid, 0) + n if n > 0 else 0
+            if d and all(n > 0 for n in d.values()):
+                client[_int(r.get("SpellID"))] = d
+    if not client:
+        raise ValueError("SpellReagents %s: no rows" % build)
+    ours = {sid: {} for sid, in conn.execute("SELECT spell_id FROM recipes")}
+    for sid, iid, n in conn.execute("SELECT spell_id, item_id, count FROM recipe_reagents"):
+        if sid in ours:
+            ours[sid][iid] = n
+    new = {sid: client[sid] for sid, d in ours.items() if sid in client and client[sid] != d}
+    with conn:
+        conn.executemany("DELETE FROM recipe_reagents WHERE spell_id=?", [(sid,) for sid in new])
+        conn.executemany("INSERT INTO recipe_reagents VALUES(?,?,?)",
+                         [(sid, iid, n) for sid, d in new.items() for iid, n in d.items()])
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('recipe_reagents', ?)", (build,))
+    log("Forever reagents (%s): %d recipes changed" % (build, len(new)))
+    return len(new)
+
+
+def reagents_current(conn, cfg):
+    build = (cfg or {}).get("wago_forever_build") or ""
+    r = conn.execute("SELECT value FROM meta WHERE key='recipe_reagents'").fetchone()
     return (r[0] if r else "") == build
 
 
@@ -323,9 +417,10 @@ def ensure(conn, cfg, force=False):
                 rebuilt_items = rebuilt_items or table == "items"
             except Exception as ex:
                 log("%s build failed: %r" % (table, ex))
-    # Recipes built before Forever's skill colours were read (or from another Forever build): rebuilt, so the Classic
+    # Recipes built before Forever's skill colours, craft yields or reagents were read (or from another Forever build): rebuilt, so the Classic
     # values the colours are estimated from are AtlasLoot's again.
-    if _count(conn, "recipes") and not colours_current(conn, cfg):
+    if _count(conn, "recipes") and not (colours_current(conn, cfg) and yields_current(conn, cfg)
+                                          and reagents_current(conn, cfg)):
         try:
             build_recipes(conn, cfg)
         except Exception as ex:

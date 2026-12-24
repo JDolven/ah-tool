@@ -65,6 +65,11 @@ config.json:
   (Forever moved many recipes down: Bolt of Woolen Cloth 90/105 -> 70/85). The learn level (orange) is the trainer's,
   in no client table (`MinSkillLineRank` is 1 for nearly all): estimated as Classic's learn-to-yellow gap below
   Forever's yellow, never above the Classic learn level (`staticdata.forever_colours`). Empty = Classic colours.
+- Items made per craft on Forever: `SpellEffect` of the same build, filtered on `Effect` 24 (create item):
+  `EffectBasePointsF` = average made, overriding AtlasLoot's (Fire Oil and Stonescale Oil 1 -> 2). 0 means "not set" and
+  is ignored (`staticdata.apply_forever_yields`).
+- Reagents on Forever: `SpellReagents` of the same build (`Reagent_0..7`, `ReagentCount_0..7`), overriding AtlasLoot's
+  (`staticdata.apply_forever_reagents`).
 - Item names etc.: `https://wago.tools/db2/ItemSparse/csv?build=<wago_build>` (verified 200, ~8.5MB; columns include
   ID, Display_lang (name), OverallQualityID, SellPrice, BuyPrice, ItemLevel, VendorStackCount, MaxCount, Stackable…).
   Item class/subclass: `.../db2/Item/csv` (ClassID, SubclassID, IconFileDataID). Spell names: `.../db2/SpellName/csv`.

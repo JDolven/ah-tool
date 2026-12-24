@@ -79,6 +79,7 @@ COOLDOWN_SPELLS = {
     19566: 72,                                                          # Salt Shaker (Refined Deeprock Salt)
     21935: 24,                                                          # SnowMaster 9000
     22430: 2,                                                           # Refined Scale of Onyxia
+    1317279: 48,  # Transmute: Legionite (Forever; no name in our spell data, so the prefix below misses it)
 }
 COOLDOWN_PREFIXES = ("Transmute",)
 

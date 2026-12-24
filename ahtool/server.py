@@ -279,10 +279,12 @@ def _leveling_args(qs):
 
 def after_static(conn, cfg):
     """Web version, after a push of static data (and at startup): what the server knows better than the local app
-    that pushed it - Forever's recipe skill colours, and Blizzard's vendor prices (bnet.apply_items; a local app's
+    that pushed it - Forever's recipe skill colours, craft yields and reagents, and Blizzard's vendor prices (bnet.apply_items; a local app's
     may be from before a hotfix, e.g. Bottled Screams sold for 2g 50s until Dec 2026, 50s after). Failures are logged,
     never fatal."""
     forever_colours(conn, cfg)
+    forever_yields(conn, cfg)
+    forever_reagents(conn, cfg)
     from . import disenchant
     disenchant.ensure_blocked(conn, cfg)
     from . import bnet
@@ -303,6 +305,30 @@ def forever_colours(conn, cfg):
             return staticdata.apply_forever_colours(conn, cfg)
     except Exception as e:  # noqa - the push itself succeeded
         print("Forever skill colours not applied: %r" % (e,), flush=True)
+    return 0
+
+
+def forever_yields(conn, cfg):
+    """Web version: items made per craft as Forever has them (staticdata.apply_forever_yields) - when and why as
+    forever_colours. A failure is logged, not fatal: the recipes keep the yields they came with."""
+    from . import staticdata
+    try:
+        if conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]:
+            return staticdata.apply_forever_yields(conn, cfg)
+    except Exception as e:  # noqa - the push itself succeeded
+        print("Forever craft yields not applied: %r" % (e,), flush=True)
+    return 0
+
+
+def forever_reagents(conn, cfg):
+    """Web version: recipe reagents as Forever has them (staticdata.apply_forever_reagents) - when and why as
+    forever_colours. A failure is logged, not fatal: the recipes keep the reagents they came with."""
+    from . import staticdata
+    try:
+        if conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]:
+            return staticdata.apply_forever_reagents(conn, cfg)
+    except Exception as e:  # noqa - the push itself succeeded
+        print("Forever reagents not applied: %r" % (e,), flush=True)
     return 0
 
 

@@ -109,6 +109,14 @@ wcfg.update(cache_dir=tempfile.mkdtemp(), wago_forever_build="9.9.9")
 with open(os.path.join(wcfg["cache_dir"], "SkillLineAbility_9.9.9.csv"), "w", encoding="utf-8") as f:
     f.write("ID,SkillLine,Spell,MinSkillLineRank,TrivialSkillLineRankHigh,TrivialSkillLineRankLow\n"
             "1,171,2329,1,60,40\n")
+with open(os.path.join(wcfg["cache_dir"], "SpellEffectCreateItem_9.9.9.csv"), "w", encoding="utf-8") as f:
+    f.write("ID,Effect,EffectItemType,Variance,EffectBasePointsF,SpellID\n" + "".join(
+        "%d,24,%d,0,4,2329\n" % (n, i) for n, (i,) in enumerate(
+            lconn.execute("SELECT created_item_id FROM recipes WHERE spell_id=2329").fetchall()))
+        + "9,24,1,0,1,1\n" * 10)
+RC = ["Reagent_%d" % k for k in range(8)] + ["ReagentCount_%d" % k for k in range(8)]
+with open(os.path.join(wcfg["cache_dir"], "SpellReagents_9.9.9.csv"), "w", encoding="utf-8") as f:
+    f.write("ID,SpellID," + ",".join(RC) + "\n" + "1,1,2589" + ",0" * 7 + ",1" + ",0" * 7 + "\n")
 # ... and Blizzard's vendor prices over the pushed ones (a local client may not have seen a hotfix yet)
 _bc = db.connect(web_path)
 bnet.ensure_schema(_bc)
@@ -122,6 +130,9 @@ w = sqlite3.connect(web_path)
 SKILL = "SELECT min_skill, low_skill, high_skill FROM recipes WHERE spell_id=2329"
 check(tuple(w.execute(SKILL).fetchone()) == (1, 40, 60) and tuple(lconn.execute(SKILL).fetchone()) == (1, 55, 75),
       "pushed recipes get Forever's skill colours on the server, the local app keeps its own")
+YIELD = "SELECT num_created FROM recipes WHERE spell_id=2329"
+check(w.execute(YIELD).fetchone()[0] == 4 and lconn.execute(YIELD).fetchone()[0] != 4,
+      "... and Forever's items per craft")
 check(w.execute("SELECT vendor_sell FROM items WHERE id=2996").fetchone()[0] == 7
       and lconn.execute("SELECT vendor_sell FROM items WHERE id=2996").fetchone()[0] == 50,
       "Blizzard's vendor price wins over the pushed one on the server")
