@@ -203,7 +203,7 @@ same-origin`, when the `Origin` matches `Host` or `X-Forwarded-Host` (default po
 `Host: ah.example.net:443` matches `https://ah.example.net`), or when it equals `AHTOOL_PUBLIC_URL`. So: set
 `AHTOOL_PUBLIC_URL` to the address people open, and have the proxy pass the original host. If it also appends the
 client address to `X-Forwarded-For`, set `AHTOOL_TRUST_PROXY=1` (the number of proxies in front, e.g. `2` for
-Cloudflare Tunnel → nginx) so the per-address limit (`AHTOOL_MAX_PER_IP`, default 16 concurrent requests) counts
+Cloudflare Tunnel → nginx) so the per-address limit (`AHTOOL_MAX_PER_IP`, default 40 concurrent requests) counts
 visitors instead of the proxy. Never set it when the port is reachable directly, or anyone could pick an address:
 publish the port as `-p 127.0.0.1:8642:8642` (or only on the Docker network the proxy uses), and/or set
 `AHTOOL_TRUSTED_PROXIES` to the proxy's address(es) - comma-separated IPs or networks, e.g. `172.17.0.1` or

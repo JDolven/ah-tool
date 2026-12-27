@@ -57,10 +57,12 @@ MAX_HEADER_BYTES = 32 << 10  # all header lines together; more -> 431
 DRAIN_MAX = 4 << 20          # an oversized body up to this size is read away before the 413, so the client sees it
 LINGER_SECONDS = 2           # larger: answer, half-close and keep reading this long before closing (no RST)
 MAX_WEB_CONNECTIONS = 128    # concurrent connections served at once in the web version
-MAX_CONN_PER_IP = int(os.environ.get("AHTOOL_MAX_PER_IP") or 16)  # web version, per client address
+# Web version, per client address. One page load asks for every module of the page at once (30 files, over HTTP/2 all in
+# the same moment) and one refused module leaves a blank page: the cap must hold a whole load (tests/test_web.py).
+MAX_CONN_PER_IP = int(os.environ.get("AHTOOL_MAX_PER_IP") or 40)
 # Behind a trusted reverse proxy the per-address cap applies to the X-Forwarded-For address; every TCP peer (the
 # proxy itself, or anyone reaching the backend port directly) still gets this larger cap on connections.
-MAX_CONN_PER_PROXY = int(os.environ.get("AHTOOL_MAX_PER_PROXY") or 64)
+MAX_CONN_PER_PROXY = int(os.environ.get("AHTOOL_MAX_PER_PROXY") or 96)
 HEAVY_TTL = 1800             # seconds a heavy answer (_HeavyCache) is kept while no new data arrives
 HEAVY_WAIT = 25              # seconds a request waits for its turn to compute one before it is told 503
 HEAVY_MAX = 64               # answers kept

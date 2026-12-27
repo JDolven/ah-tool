@@ -463,5 +463,12 @@ kconn.close()
 srv.shutdown()
 lconn.close()
 w.close()
+
+# ---------------------------------------------------------------- a page load fits in the per-visitor cap
+n_files = sum(1 for d, _s, fs in os.walk(os.path.join(ROOT, "web")) for f in fs if f != "mock.js" and not f.endswith(".md"))
+check(n_files + 5 <= server.MAX_CONN_PER_IP and 2 * n_files <= server.MAX_CONN_PER_PROXY < server.MAX_WEB_CONNECTIONS,
+      "every file of the page at once (%d) plus a few API calls stay under the cap (%d per visitor, %d per proxy)"
+      % (n_files, server.MAX_CONN_PER_IP, server.MAX_CONN_PER_PROXY))
+
 print("\n%d failure(s)" % len(fails))
 sys.exit(1 if fails else 0)
