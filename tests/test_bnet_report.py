@@ -127,6 +127,16 @@ check(conn.execute("SELECT COUNT(*) FROM bnet_ah_snapshots").fetchone()[0] == n_
 n_sales = conn.execute("SELECT COUNT(*) FROM bnet_ah_sales").fetchone()[0]
 snapshot(3, [], [{"id": 9, "item": {"id": 2589}, "quantity": 50, "unit_price": 30}])
 check(conn.execute("SELECT COUNT(*) FROM bnet_ah_sales").fetchone()[0] == n_sales + 1, "and diffed then")
+# joke auctions taken down (10 million gold for a wool cloth) are no sales
+with conn:
+    sid = conn.execute("SELECT MAX(id) FROM bnet_ah_snapshots").fetchone()[0]
+    before = report.daily(conn, cfg, realm="PvP Alliance")["totals"]
+    conn.execute("INSERT INTO bnet_ah_sales VALUES(?, ?, ?, 2592, 1, 100000000000, 'sold')", (sid, sid - 1, t0))
+    conn.execute("INSERT INTO bnet_ah_sales VALUES(?, ?, ?, 2592, 1, 5000, 'sold')", (sid, sid - 1, t0))
+after = report.daily(conn, cfg, realm="PvP Alliance")["totals"]
+check(before["outliers"] == 0 and after["outliers"] == 1 and after["gold_observed"] == before["gold_observed"] + 5000
+      and after["units_observed"] == before["units_observed"] + 1,
+      "above 20 times the typical price: left out; five times: kept %s -> %s" % (before, after))
 conn.close()
 
 print("\n%d failure(s)" % len(fails))

@@ -1309,6 +1309,15 @@ def make_server(cfg, connect=None, host="127.0.0.1", port=None, web_dir=WEB_DIR,
                     raise BadRequest("invalid threshold/min_value")
                 return A.deals(conn, cfg, thr, mv, qs.get("reason", ""), realm,
                                include_low=qs.get("include_low") in ("1", "true"))
+            if path == "/api/dips":
+                from . import dips
+                try:
+                    drop = dips.step(qs.get("drop") or 0.2)
+                except ValueError:
+                    raise BadRequest("drop must be a number")
+                res = shared(conn, ("dips", realm, drop), lambda: dips.dips(conn, cfg, realm, drop))
+                mine = userstate.my_reagent_items(conn)  # the visitor's own: never part of the shared answer
+                return dict(res, items=[dict(d, for_my_crafts=d["item_id"] in mine) for d in res["items"]])
             if path == "/api/stats/market":
                 return A.market_stats(conn, cfg, realm)
             if path == "/api/bnet/compare":

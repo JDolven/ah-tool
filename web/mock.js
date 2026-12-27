@@ -1345,6 +1345,7 @@ export function mockApi(method, fullPath, body) {
   if ((m = p.match(/^\/api\/professions\/(\d+)\/gather$/))) return gatherRows(Number(m[1]));
   if ((m = p.match(/^\/api\/professions\/(\d+)$/))) return profession(Number(m[1]), q.get('mode') || 'current', q.get('mine') === '1');
   if (p === '/api/browse') return { categories: [], items: [], total: 0, limit: 1000 };
+  if (p === '/api/dips') return { available: false, realm: 'Mock', ts: null, snapshots: 0, window_h: 72, drop: 0.2, ah_cut: 0.05, total: 0, items: [] };
   if (p === '/api/items/table') return { realm: 'Mock', latest_date: null, items: [] };
   if (p === '/api/deals') return deals(Number(q.get('threshold') ?? 0.25), Number(q.get('min_value') || 0), q.get('reason') || '', q.get('include_low') === '1');
   if ((m = p.match(/^\/api\/recipe\/(\d+)\/trend$/))) return recipeTrend(Number(m[1]), Math.max(7, Math.min(90, Number(q.get('days')) || 30)));

@@ -245,6 +245,7 @@ export const api = {
   },
   activity: (days = 7) => get(`/api/market/activity?days=${days}`),
   mySales: (days = 30) => get(`/api/market/my?days=${days}`),
+  dips: (drop = 0.2) => get(`/api/dips?drop=${drop}`),
   report: (date = '') => get(`/api/market/report${date ? `?date=${enc(date)}` : ''}`),
   levelingToShopping: (profId, opts = {}) => post(`/api/leveling/${enc(profId)}/to-shopping?${levelQuery(opts)}`),
 };

@@ -56,6 +56,9 @@ In-game commands: `/ahtl` shows the logger status, `/ahtl scan` starts a full sc
 - **Deals** – items below market price (median of the last 14 days), under vendor price, below their disenchant
   value (what the enchanting materials sell for after the AH cut, Classic disenchant rates), and cheap reagents.
   The item page shows the disenchant value and its materials (`ahtool/disenchant.py`).
+- **Dips** (`#/dips`, web version) – items whose lowest price just fell well below the median of the last 72 hours, from
+  Blizzard's hourly snapshots: how many units are on offer at that price, what they could earn after the AH cut, how
+  many are sold a day, and how often earlier dips came back within a day (`ahtool/dips.py`).
 - **Items** (`#/items`) – every item with a current price in one table, sortable on any column: price, market price,
   discount, 7-day change, volatility, 30-day low/high, quantity, listed value, vendor price. Filters for name, category,
   quality, minimum market price and confidence; the sort and filters are kept in the address, so a view can be shared.

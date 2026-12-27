@@ -132,6 +132,10 @@ Python API exported by DATA agent:
 - `GET /api/item/<id>` → `{id,name,quality,item_level,class_id,vendor_sell,vendor_buy,current:{price,available,last_date,stale},
    stats:{baseline,avg7,avg30,min30,max30,median30,days_of_data,volatility,trend7_pct}, history:[{date,low,high,open,close,available,outlier}],
    snapshots:[{ts,price,available}], crafted_by:[recipe objects], used_in:[{spell_id,name,profession,count}], postings:[{ts,price,quantity}]}`
+- `GET /api/dips?drop=0.2` (rounded to 5 % steps, 0.1–0.5) → `{available, realm, ts, snapshots, window_h, drop, ah_cut, total,
+   items:[{item_id,name,quality,price,usual,drop,units,cost,listed,sold_day,profit,gain,past,recovered,falling,
+   for_my_crafts}]}`, best `gain` first, at most 500 of `total` (`ahtool/dips.py`). `available: false` without 24 hourly Blizzard snapshots
+   in the last 72 hours. Everything but `for_my_crafts` is shared between visitors (heavy cache).
 - `GET /api/professions` → `[{id,name,name_no,recipe_count,priced_count,profitable_count,best_profit}]`
 - `GET /api/professions/<id>/gather` → what a gathering profession (5 Herbalism, 7 Mining, 11 Fishing, 12 Skinning)
   can gather, `[]` for others: `[{id,name,quality,price,available,last_date,baseline,discount,confidence,price_flag,
@@ -408,7 +412,8 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
    up/down:[{item_id,...,pct,before,now}], groups:[{key,label,items,pct,cheaper,pricier}],
    swing:{item_id,...,ratio,low,low_ts,high,high_ts}|null, deal:{item_id,...,price,baseline,discount}|null, generated_ts}`
 - Sales come from scan pairs ending in the window, scaled to 24 h by the seconds those pairs cover. Prices: median of the
-  per-scan median unit buyout per window (Auctionator daily price when the day before has no scans). Busy item = 10+
+  per-scan median unit buyout per window (Auctionator daily price when the day before has no scans). Sales above
+  `OUTLIER` (20) times the item's price in the window are left out of every total (`totals.outliers` = how many). Busy item = 10+
   listed in both periods; +-0.5 % = no change; a group needs 3+ busy items.
 
 ---

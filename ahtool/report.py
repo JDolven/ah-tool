@@ -9,6 +9,8 @@ earlier. The 24 hours before that are "the day before". Everything comes from da
 * listings through the day: auctions per full scan (ah_scans.n)
 * gold traded / units sold: estimated sales (ah_sales, kind 'sold') of the scan pairs that end inside the window.
   Scan pairs only cover the time between two scans, so the totals are scaled to 24 hours by the covered time.
+  Auctions priced above OUTLIER times the item's typical price are left out: two joke auctions of 10 million gold
+  (a Moon Harvest Pumpkin, usually 2 silver) once made a day of 1.7 million look like 21.7 million.
 * turnover: share of the listings of the last-but-one scan that were gone in the last scan
 * prices vs the day before: per item the median of the per-scan median unit buyout (ah_scan_items) in each window.
   Without scans the day before, Auctionator's daily price (price_daily, low else high) of the two days is used.
@@ -31,6 +33,7 @@ TOP_N = 5
 MOVERS_N = 3
 BUSY_QTY = 10        # average listed quantity (scans) / max available (Auctionator) for an item to count as "busy"
 FLAT = 0.005         # +-0.5 % counts as unchanged
+OUTLIER = 20         # a gone auction above this many times the item's typical price was no sale (see _sales)
 ICON_URL = "https://wow.zamimg.com/images/wow/icons/medium/%s.jpg"
 _ICON_RE = re.compile(r"[A-Za-z0-9_\-]+")  # icon names that are safe to put into the URL
 
@@ -121,21 +124,27 @@ def _covered(scans, window):
     return covered
 
 
-def _sales(conn, scan_ids, T=TABLES["scans"]):
-    """Sold auctions of the scan pairs ending in scan_ids -> (per item {sold, value}, sold auctions)."""
+def _sales(conn, scan_ids, prices, T=TABLES["scans"]):
+    """Sold auctions of the scan pairs ending in scan_ids -> (per item {sold, value}, sold auctions, left out).
+    prices: _scan_prices() of the same scans. An auction above OUTLIER times its item's price there was taken down, not
+    bought; one of an item without a price is kept."""
     if not scan_ids:
-        return {}, 0
+        return {}, 0, 0
     marks = ",".join("?" * len(scan_ids))
     per = defaultdict(lambda: {"sold": 0, "value": 0})
-    auctions = 0
-    for iid, cnt, val, n in conn.execute(
+    auctions = left_out = 0
+    for iid, unit, cnt, val, n in conn.execute(
             # TOTAL (float sum), not SUM: SUM raises "integer overflow" past 2^63 (sales may come from other players)
-            "SELECT item_id, TOTAL(count), TOTAL(count*unit_price), COUNT(*) FROM %s "
-            "WHERE scan_id IN (%s) AND kind='sold' GROUP BY item_id" % (T["sales"], marks), scan_ids):
-        per[iid]["sold"] = int(cnt or 0)
-        per[iid]["value"] = int(round(val or 0))
+            "SELECT item_id, unit_price, TOTAL(count), TOTAL(count*unit_price), COUNT(*) FROM %s "
+            "WHERE scan_id IN (%s) AND kind='sold' GROUP BY item_id, unit_price" % (T["sales"], marks), scan_ids):
+        typical = prices.get(iid, (None,))[0]
+        if typical and unit and unit > OUTLIER * typical:
+            left_out += n
+            continue
+        per[iid]["sold"] += int(cnt or 0)
+        per[iid]["value"] += int(round(val or 0))
         auctions += n
-    return per, auctions
+    return per, auctions, left_out
 
 
 def _scan_prices(conn, scan_ids, T=TABLES["scans"]):
@@ -254,8 +263,9 @@ def daily(conn, cfg, date=None, realm=None):
     low = min(win, key=lambda s: s["n"])
 
     # ---- estimated sales
-    sales, sold_auctions = _sales(conn, win_ids, T)
-    psales, _ = _sales(conn, prev_ids, T)
+    win_prices, prev_prices = _scan_prices(conn, win_ids, T), _scan_prices(conn, prev_ids, T)
+    sales, sold_auctions, outliers = _sales(conn, win_ids, win_prices, T)
+    psales, _, _ = _sales(conn, prev_ids, prev_prices, T)
     covered, pcovered = _covered(scans, win), _covered(scans, prev)
     scale = DAY_S / covered if covered else None
     pscale = DAY_S / pcovered if pcovered else None
@@ -285,7 +295,7 @@ def daily(conn, cfg, date=None, realm=None):
     # ---- prices vs the day before
     if prev_ids:
         price_src = "scans"
-        cur_p, old_p = _scan_prices(conn, win_ids, T), _scan_prices(conn, prev_ids, T)
+        cur_p, old_p = win_prices, prev_prices
     else:
         price_src = "auctionator"
         day = (datetime.date.fromtimestamp(end) - analytics.EPOCH).days
@@ -380,6 +390,7 @@ def daily(conn, cfg, date=None, realm=None):
         "totals": {"gold_day": int(round(gold_day)) if gold_day is not None else None,
                    "gold_observed": gold_obs, "units_day": int(round(units_obs * scale)) if scale else None,
                    "units_observed": units_obs, "sold_auctions": sold_auctions, "items_sold": len(sales),
+                   "outliers": outliers,
                    "gold_change": _r(gold_day / pgold_day - 1) if gold_day is not None and pgold_day else None,
                    "sell_through": _r(sold_all[0] / (sold_all[0] + sold_all[1]))
                    if sold_all and (sold_all[0] or 0) + (sold_all[1] or 0) else None},

@@ -189,7 +189,7 @@ function footer(rep) {
     : 'an auction that is gone before it could run out counts as bought (a cancel looks the same)';
   return `<footer class="rp-foot">
     <p>${scans(rep, w.scans)} of the ${esc(rep.realm || '')} ${BNET(rep) ? '' : esc(rep.faction || '')} auction house, ${dayHm(w.first_ts)} to ${dayHm(w.end)}, ${from}.
-    Sales and gold traded are estimates, not recorded sales: ${how}, and the totals are scaled from the ${num(hours, 1)} hours the ${BNET(rep) ? 'snapshot' : 'scan'} pairs cover to a full day.
+    Sales and gold traded are estimates, not recorded sales: ${how}, and the totals are scaled from the ${num(hours, 1)} hours the ${BNET(rep) ? 'snapshot' : 'scan'} pairs cover to a full day.${rep.totals.outliers ? ` Left out: ${plural(rep.totals.outliers, 'auction', 'auctions')} priced more than 20 times the item’s typical price.` : ''}
     ${priceText} Only items with 10+ listed in both periods count towards price moves and groups.</p>
     <p class="rp-gen">AH Tool · generated ${dayHm(rep.generated_ts)}</p>
   </footer>`;
