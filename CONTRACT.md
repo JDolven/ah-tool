@@ -72,6 +72,9 @@ config.json:
   (`staticdata.apply_forever_reagents`).
 - Recipe items on Forever: `ItemEffect` (`TriggerType` 6 = learn) joined with `ItemXItemEffect` of the same build ->
   table `recipe_items(spell_id, item_id)` (`staticdata.apply_forever_recipe_items`).
+- Where recipe items come from (web version only): QuestieDB on GitHub, read weekly at runtime by `ahtool/questie.py` ->
+  `recipe_sources(item_id, data)`. Never commit its files: the licence of older contributions is unclear. It knows
+  vendors, drops and quests, not trainers' lists, skill levels or prices.
 - Item names etc.: `https://wago.tools/db2/ItemSparse/csv?build=<wago_build>` (verified 200, ~8.5MB; columns include
   ID, Display_lang (name), OverallQualityID, SellPrice, BuyPrice, ItemLevel, VendorStackCount, MaxCount, Stackable…).
   Item class/subclass: `.../db2/Item/csv` (ClassID, SubclassID, IconFileDataID). Spell names: `.../db2/SpellName/csv`.
@@ -326,7 +329,7 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
   allows item-taught recipes: it adds the recipe item's AH price (buy_price) once as a fixed cost, and lists it under
   `recipes_to_buy`. known_only=True means only recipes where known_recipes.known=1 or the trainer rule applies.
   Recipes without `teaches` but with a Forever recipe item (`recipe_items`): item-taught when an item has ever been on
-  the AH (`price_current`, any realm); otherwise still a trainer recipe, but its steps and subcrafts carry
+  the AH (`price_current`, any realm) or Questie knows a source for it (`recipe_sources`); otherwise still a trainer recipe, but its steps and subcrafts carry
   `source_unsure: true` and the plan has a warning - the client does not say whether the trainer teaches it too.
 - **Algorithm:** for each point s in [start, target) pick the recipe that minimises expected net cost for that point.
   Fixed recipe-item costs must be amortised sensibly: e.g. iterate (greedy with the fixed cost counted only when first
@@ -340,7 +343,8 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
     steps:[{from,to,spell_id,name,created_item_id,created_quality,skill:{min,low,high},crafts_expected,crafts,
             cost_each,recover_each,net_each,cost_total,recover_total,net_total,confidence,reagents:[{item_id,name,count,unit_price,source}]}],
     shopping:[{item_id,name,quality,need,unit_price,source,total,available,confidence}],
-    recipes_to_buy:[{item_id,name,price,spell_id}],
+    recipes_to_buy:[{item_id,name,price,source,spell_id,origin}],   (origin = recipe_sources data or null; a recipe
+      sold by a vendor of the realm's faction costs min(AH, the game's list price))
     milestones:[{skill,text}],
     totals:{cost,recover,net,crafts}, warnings:[str], unreachable_from: int|null}`
   unreachable_from = the first skill with no usable priced recipe (the plan stops there, with a warning).
@@ -367,7 +371,7 @@ Auctionator only gives one min price per scan + daily max quantity, so outliers 
 - Overview: a "Trending crafts" card (up/down).
 - **New `#/leveling` page "Leveling Guide":**
   - Inputs: profession picker, start skill (default my skill when the profession is mine, else 1), target (300),
-    mode (market/current), recover (sell/vendor/none), sources (trainer only / include recipe drops), known only.
+    mode (market/current), recover (sell/vendor/none), sources (trainer only / include bought recipes), known only.
   - Summary tiles: total cost, recovered, net cost (or "profit!" in green), crafts, warnings.
   - A skill-bar visual 1->300 with coloured segments per step and milestone ticks.
   - A step table: range, recipe (item link with tooltip), crafts (expected), net cost, reagents expandable.

@@ -46,7 +46,7 @@ import math
 import sqlite3
 import threading
 
-from . import analytics
+from . import analytics, questie
 
 SKILL_MAX = 300
 INF = float("inf")
@@ -154,18 +154,35 @@ def teaches_map(conn):
 def recipe_items_map(conn, prof_id):
     """{spell_id: ([items seen on the AH], [items never seen])} from the Forever client's recipe items (recipe_items).
     The client does not say whether the trainer teaches the recipe as well. An item that has been on the AH is a real
-    drop, so its recipe counts as item-taught; one never seen may just be unused, so its recipe stays a trainer recipe
-    but is marked `source_unsure`."""
+    drop, and so is one Questie knows a vendor, drop or quest for (recipe_sources): the first list, its recipe counts as
+    item-taught. One never seen anywhere may just be unused, so its recipe stays a trainer recipe but is marked
+    `source_unsure`."""
     try:
         rows = conn.execute("SELECT ri.spell_id, ri.item_id FROM recipe_items ri JOIN recipes r ON r.spell_id=ri.spell_id "
                             "WHERE r.profession_id=? ORDER BY 1, 2", (prof_id,)).fetchall()
         seen = {r[0] for r in conn.execute("SELECT DISTINCT item_id FROM price_current WHERE item_id IN "
                                            "(SELECT item_id FROM recipe_items)")}
+        seen.update(questie.load(conn))
     except sqlite3.OperationalError:  # a database from before the table
         return {}
     out = {}
     for sid, iid in rows:
         out.setdefault(sid, ([], []))[0 if iid in seen else 1].append(iid)
+    return out
+
+
+def vendor_recipe_prices(conn, sources):
+    """{item_id: copper} for the recipe items a vendor sells (sources: questie.load): the game's list price, from
+    Blizzard's item data (bnet_items) or else the client tables. What the vendor asks besides it (reputation, another
+    currency) is not known."""
+    ids = [i for i, d in sources.items() if d.get("vendors")]
+    out = {}
+    for sql in ("SELECT id, vendor_buy FROM items WHERE vendor_buy>0 AND id IN (%s)",
+                "SELECT id, buy * 1.0 / MAX(COALESCE(buy_qty, 1), 1) FROM bnet_items WHERE buy>0 AND id IN (%s)"):
+        try:
+            out.update(conn.execute(sql % ",".join(map(str, ids))).fetchall())
+        except sqlite3.OperationalError:  # no Battle.net data (local app)
+            pass
     return out
 
 
@@ -383,6 +400,8 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
     known = {r[0]: r[1] for r in conn.execute("SELECT spell_id, known FROM known_recipes")}
     teaches = teaches_map(conn)
     forever_items = recipe_items_map(conn, prof_id)
+    recipe_sources = questie.for_realm(questie.load(conn), ctx.realm)
+    vendor_recipes = vendor_recipe_prices(conn, recipe_sources)
 
     buy_cache = {}
     left_out = set()  # items whose AH price is below min_confidence
@@ -399,6 +418,12 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
                 unit = None
             v = buy_cache[iid] = (unit, src if unit is not None else "none", conf)
         return v
+
+    def buy_recipe(iid):
+        """buy() for a recipe item: also from the vendor Questie knows, at the list price."""
+        unit, src, conf = buy(iid)
+        vend = vendor_recipes.get(iid)
+        return (vend, "vendor", "high") if vend and (unit is None or vend <= unit) else (unit, src, conf)
 
     recs = {}
     excluded_spec = 0
@@ -443,7 +468,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
             else:
                 best = None
                 for ti in r.teach_items:
-                    u, _src, _c = buy(ti)
+                    u, _src, _c = buy_recipe(ti)
                     if u is not None and (best is None or u < best[0]):
                         best = (u, ti)
                 if best is None:
@@ -873,10 +898,13 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
     for sid in bought:
         if sid in used_bought:
             r = recs[sid]
-            u, src, conf = buy(r.fixed_item)
-            rtb.append({"item_id": r.fixed_item, "name": iname(r.fixed_item), "quality": iqual(r.fixed_item),
+            u, src, conf = buy_recipe(r.fixed_item)
+            rtb.append({"item_id": r.fixed_item,
+                        "name": iname(r.fixed_item) or (recipe_sources.get(r.fixed_item) or {}).get("name"),
+                        "quality": iqual(r.fixed_item),
                         "price": _r2(r.fixed), "source": src, "confidence": conf,
-                        "spell_id": sid, "recipe_name": r.name, "skill": r.mn})
+                        "spell_id": sid, "recipe_name": r.name, "skill": r.mn,
+                        "origin": recipe_sources.get(r.fixed_item)})
     rtb.sort(key=lambda x: (x["skill"], x["spell_id"]))
     out["recipes_to_buy"] = rtb
 
@@ -899,7 +927,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
         locked = [r for r in recs.values() if r.colour and r.teach_items and not r.free and r.fixed is None
                   and r.mn <= unreachable < r.hi]
         if sources == "trainer" and (alt or locked):
-            msg += " Recipes from items could fill the gap - try including recipe drops."
+            msg += " Recipes from items could fill the gap - try including bought recipes."
         warnings.append(msg)
     depth = []
     for x in shopping:
@@ -923,7 +951,7 @@ def plan(conn, cfg, prof_id, start=1, target=300, mode="baseline", recover="sell
     unsure = {x["spell_id"] for x in steps + out["subcrafts"] if x.get("source_unsure")}
     if unsure:
         warnings.append("%d recipe(s) in this plan are marked \"source unsure\": the game also has a recipe item for "
-                        "them, never seen on the AH. Check that your trainer teaches them before you buy the "
+                        "them, with no known source. Check that your trainer teaches them before you buy the "
                         "materials." % len(unsure))
     if prof_id == 7:
         warnings.append("Mining is levelled mainly by mining ore nodes; this plan only covers smelting.")

@@ -8,7 +8,7 @@ import {
 import { DataTable } from '../table.js';
 import { toast, emit } from '../ui.js';
 import { PROF_ICONS, recipeName } from './professions.js';
-import { openGuide, cdText } from '../levelprint.js';
+import { openGuide, cdText, originText } from '../levelprint.js';
 
 const SKILL_MAX = 375;
 const GATHERING = new Set([5, 11, 12]); // the planner returns 400 for these
@@ -22,7 +22,7 @@ const TRAINER = [
   { skill: 200, short: 'Artisan', text: 'Artisan – train at 200 (requires level 35)' },
   { skill: 225, short: 'Expert cap', text: 'Expert cap – Artisan needed to go past 225' },
 ];
-const DEFAULTS = { target: 300, mode: 'baseline', recover: 'sell', sources: 'trainer', known_only: false, cooldowns: false, min_confidence: 'low', disenchant: false };
+const DEFAULTS = { target: 300, mode: 'baseline', recover: 'sell', sources: 'all', known_only: false, cooldowns: false, min_confidence: 'low', disenchant: false };
 
 function clampInt(v, lo, hi, dflt) {
   const n = Math.round(Number(v));
@@ -86,7 +86,7 @@ export async function render(ctx) {
     target: clampInt(query.target, 2, SKILL_MAX, DEFAULTS.target),
     mode: query.mode === 'current' ? 'current' : 'baseline',
     recover: ['sell', 'vendor', 'none'].includes(query.recover) ? query.recover : DEFAULTS.recover,
-    sources: query.sources === 'all' ? 'all' : 'trainer',
+    sources: ['trainer', 'all'].includes(query.sources) ? query.sources : DEFAULTS.sources,
     known_only: query.known === '1' || query.known_only === '1',
     cooldowns: query.cd === '1',
     disenchant: query.de === '1',
@@ -141,7 +141,7 @@ export async function render(ctx) {
       <div class="field field-auto"><span class="field-label">Prices</span>${seg('mode', [['baseline', 'Market price', 'Median of the last 14 days – stable'], ['current', 'Current price', 'Lowest price in the latest scan']])}</div>
       <div class="field field-auto"><span class="field-label">Recover cost by</span>${seg('recover', [['sell', 'Selling on AH', 'Sell crafted items on the AH (after the 5% cut). Vendor price when sale data is thin.'], ['vendor', 'Vendor', 'Sell crafted items to an NPC'], ['none', 'Nothing', 'Ignore the value of crafted items']])}</div>
       <div class="field field-auto"><span class="field-label">Price confidence</span>${seg('min_confidence', [['low', 'All', 'Use every AH price, also thin or jumpy ones (marked in the plan)'], ['medium', 'Hide low', 'Leave out items with low-confidence prices: they are not bought, and crafted ones are vendored'], ['high', 'High only', 'Use only high-confidence AH prices (and vendor prices)']])}</div>
-      <div class="field field-auto"><span class="field-label">Recipes</span>${seg('sources', [['trainer', 'Trainer only', 'Leaves out recipes whose recipe item has been seen on the AH; recipes with an unclear source are marked'], ['all', 'Incl. recipe drops', 'Also use recipes taught by items; their AH price is added once']])}</div>
+      <div class="field field-auto"><span class="field-label">Recipes</span>${seg('sources', [['trainer', 'Trainer only', 'Leaves out recipes taught by an item that is sold, dropped or a quest reward; recipes with an unknown source are marked'], ['all', 'Incl. bought recipes', 'Also use recipes taught by items you can buy from a vendor or on the AH; the price is added once']])}</div>
       <label class="toggle" title="Only recipes you know (set under My Professions) or that the trainer teaches at your skill"><input type="checkbox" id="lv-known" ${st.known_only ? 'checked' : ''}><span class="toggle-ui"></span> Known recipes only</label>
       <label class="toggle" title="Also use recipes on a cooldown (Salt Shaker, transmutes, Mooncloth …). One craft per cooldown, so they can take days or weeks – the plan says how long."><input type="checkbox" id="lv-cd" ${st.cooldowns ? 'checked' : ''}><span class="toggle-ui"></span> Include cooldown crafts</label>
       <label class="toggle" title="Crafted weapons and armour (greens, blues) are disenchanted when the materials are worth more than selling them – needs an enchanter (you or an alt). Uses the Classic disenchant tables."><input type="checkbox" id="lv-de" ${st.disenchant ? 'checked' : ''}><span class="toggle-ui"></span> Disenchant crafts</label>
@@ -322,7 +322,7 @@ function drawPlan(out, plan, st) {
   if (!steps.length) {
     out.innerHTML = `${emptyState(
       unreach !== null ? `No route from skill ${num(unreach)}` : 'No plan',
-      warnings.length ? warnings.map(esc).join('<br>') : 'There is no usable recipe with skill colours and prices in this range. Try “Incl. recipe drops” or another price basis.',
+      warnings.length ? warnings.map(esc).join('<br>') : 'There is no usable recipe with skill colours and prices in this range. Try “Incl. bought recipes” or another price basis.',
       '⛔'
     )}`;
     return;
@@ -537,9 +537,10 @@ function recipesCard(list, sources) {
       ? `<ul class="list">${list
           .slice()
           .sort((a, b) => (a.skill ?? 0) - (b.skill ?? 0))
-          .map((r) => `<li class="list-row"><div class="list-main"><span>${itemLink(r.item_id, r.name, r.quality)}${confBadge(r.confidence)}</span><div class="list-meta">${r.recipe_name ? `teaches ${esc(r.recipe_name)}` : 'teaches a recipe used in the plan'}${isNum(r.skill) ? ` · skill ${num(r.skill)}` : ''}</div></div><div class="list-side">${money(r.price)}${r.source ? `<div class="list-sub">${sourceLabel(r.source)}</div>` : ''}</div></li>`)
+          .map((r) => `<li class="list-row"><div class="list-main"><span>${itemLink(r.item_id, r.name, r.quality)}${confBadge(r.confidence)}</span><div class="list-meta">${r.recipe_name ? `teaches ${esc(r.recipe_name)}` : 'teaches a recipe used in the plan'}${isNum(r.skill) ? ` · skill ${num(r.skill)}` : ''}</div>${originText(r.origin) ? `<div class="list-meta">${esc(originText(r.origin))}</div>` : ''}</div><div class="list-side">${money(r.price)}${r.source ? `<div class="list-sub">${sourceLabel(r.source)}</div>` : ''}</div></li>`)
           .join('')}</ul>`
       : '<div class="muted">No recipe purchases needed – trainer recipes are cheapest here.</div>'}
+    ${list.some((r) => r.origin) ? '<p class="card-foot-note">Recipe sources: <a href="https://github.com/Questie/QuestieDB" rel="noopener" target="_blank">QuestieDB</a>. Vendor prices are list prices – some vendors also ask for reputation or another currency.</p>' : ''}
   </section>`;
 }
 
@@ -564,7 +565,7 @@ function depthText(r) {
 }
 
 function unsureTag(on) {
-  return on ? ' <span class="tag-mini warn" title="The game also has a recipe item for this, never seen on the AH – check that your trainer teaches it">source unsure</span>' : '';
+  return on ? ' <span class="tag-mini warn" title="The game also has a recipe item for this, with no known source – check that your trainer teaches it">source unsure</span>' : '';
 }
 
 function cooldownTag(h) {

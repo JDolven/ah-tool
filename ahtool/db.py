@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS recipe_reagents(spell_id INTEGER, item_id INTEGER, co
     PRIMARY KEY(spell_id, item_id));
 CREATE INDEX IF NOT EXISTS idx_reagent_item ON recipe_reagents(item_id);
 CREATE TABLE IF NOT EXISTS recipe_items(spell_id INTEGER, item_id INTEGER, PRIMARY KEY(spell_id, item_id));
+CREATE TABLE IF NOT EXISTS recipe_sources(item_id INTEGER PRIMARY KEY, data TEXT);
 CREATE TABLE IF NOT EXISTS vendor_items(item_id INTEGER PRIMARY KEY, price INTEGER, source TEXT);
 CREATE TABLE IF NOT EXISTS price_daily(realm TEXT, item_id INTEGER, day INTEGER, low INTEGER, high INTEGER,
     available INTEGER, PRIMARY KEY(realm, item_id, day));

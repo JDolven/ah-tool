@@ -84,13 +84,15 @@ def main():
     host = os.environ.get("AHTOOL_HOST", "0.0.0.0")
     port = int(os.environ.get("AHTOOL_PORT", "8642"))
     srv = server.make_server(cfg, connect=lambda: db.connect(db_path), host=host, port=port, web=True)
-    from ahtool import analytics, bnet
+    from ahtool import analytics, bnet, questie
     try:
         bnet.settings(cfg)
     except bnet.BnetError as e:
         print("AHTOOL_BNET_*: %s" % e)
         return 2
     bnet.start(cfg, lambda: db.connect(db_path), on_change=lambda _r: analytics.invalidate())
+    if os.environ.get("AHTOOL_QUESTIE", "").strip().lower() not in ("off", "0", "no", "false"):
+        questie.start(lambda: db.connect(db_path), on_change=analytics.invalidate)
     print("AH Tool web version on http://%s:%d/ (owner token %s, %d active key(s) - manage with: ahkey)"
           % (host, port, "set" if cfg["sync_token"] else "not set", n_keys), flush=True)
     try:

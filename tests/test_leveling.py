@@ -215,7 +215,7 @@ def test_unreachable_gap(conn):
     pl = P(conn, start=1, target=100)
     assert pl["unreachable_from"] == 70, pl["unreachable_from"]
     check_contiguous(pl, 1, 70)
-    assert any("70" in w and "recipe drops" in w for w in pl["warnings"]), pl["warnings"]
+    assert any("70" in w and "bought recipes" in w for w in pl["warnings"]), pl["warnings"]
     # buying the robe pattern extends the reachable range (gap coverage wins even when it costs more)
     pl = P(conn, start=1, target=100, sources="all")
     assert pl["unreachable_from"] == 80 and [r["spell_id"] for r in pl["recipes_to_buy"]] == [103]
@@ -378,6 +378,29 @@ def test_forever_recipe_items(conn):
         pl = P(conn, start=40, target=50)
         assert pl["steps"][0]["spell_id"] == 102 and pl["steps"][0]["source_unsure"] is True, pl["steps"]
         assert any("source unsure" in w for w in pl["warnings"]), pl["warnings"]
+        # Questie knows who sells it: item-taught, bought at the list price although never on the AH
+        with conn:
+            conn.execute("INSERT INTO recipe_sources VALUES(3002,?)",
+                         (json.dumps({"vendors": [{"name": "Nina", "zone": "Redridge Mountains", "side": "A"}]}),))
+        pl = P(conn, start=40, target=50)
+        assert not pl["steps"] and not any("source unsure" in w for w in pl["warnings"]), pl["steps"]
+        with conn:
+            conn.execute("DELETE FROM item_tooltip")
+            conn.execute("DELETE FROM recipes WHERE spell_id=103")
+        pl = P(conn, start=40, target=50, sources="all")
+        assert not pl["steps"] and any("no known price" in w for w in pl["warnings"]), pl["warnings"]
+        with conn:
+            conn.execute("UPDATE items SET vendor_buy=40 WHERE id=3002")
+        pl = P(conn, start=40, target=50, sources="all")
+        x = pl["recipes_to_buy"][0]
+        assert (x["item_id"], x["price"], x["source"]) == (3002, 40, "vendor") and pl["totals"]["recipes"] == 40, x
+        assert x["origin"]["vendors"][0]["name"] == "Nina", x
+        with conn:
+            conn.execute("UPDATE items SET vendor_buy=NULL WHERE id=3002")
+            conn.execute("DELETE FROM recipe_sources")
+            conn.execute("INSERT OR REPLACE INTO recipes VALUES(103,8,2003,1,10,60,80)")
+            conn.execute("INSERT OR REPLACE INTO item_tooltip(id,icon,data) VALUES(3001,'x',?)",
+                         (json.dumps({"id": 3001, "name": "Pattern: Robe", "teaches": 103}),))
         # known: no doubt about the source
         with conn:
             conn.execute("INSERT INTO known_recipes VALUES(102,1)")
@@ -399,6 +422,7 @@ def test_forever_recipe_items(conn):
     finally:
         with conn:
             conn.execute("DELETE FROM recipe_items")
+            conn.execute("DELETE FROM recipe_sources")
             conn.execute("DELETE FROM items WHERE id=3002")
             conn.execute("DELETE FROM price_current WHERE item_id=3002")
             conn.execute("DELETE FROM price_daily WHERE item_id=3002")

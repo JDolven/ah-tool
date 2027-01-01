@@ -78,7 +78,7 @@ export function guideText(plan, meta) {
   if (plan.recipes_to_buy && plan.recipes_to_buy.length) {
     L.push('');
     L.push('__Recipes to buy__');
-    for (const r of plan.recipes_to_buy) L.push(`- ${itemName(r.item_id, r.name)}${isNum(r.price) ? ` – ${gold(r.price)}` : ''}`);
+    for (const r of plan.recipes_to_buy) L.push(`- ${itemName(r.item_id, r.name)}${isNum(r.price) ? ` – ${gold(r.price)}` : ''}${originText(r.origin) ? ` (${originText(r.origin)})` : ''}`);
   }
   const subs = plan.subcrafts || [];
   if (subs.length) {
@@ -142,6 +142,25 @@ ul{margin:4px 0;padding-left:20px}
   @page{margin:14mm 12mm}
 }`;
 
+/** Where a recipe item comes from (QuestieDB): "Sold by Nina Surefire (Alliance), Redridge Mountains". Plain text. */
+export function originText(o) {
+  if (!o) return '';
+  const out = [];
+  const side = { A: ' (Alliance)', H: ' (Horde)' };
+  const v = o.vendors || [];
+  if (v.length) {
+    const more = v.length > 3 ? ` and ${v.length - 3} more` : '';
+    out.push(`Sold by ${v.slice(0, 3).map((x) => `${x.name}${side[x.side] || ''}${x.zone ? `, ${x.zone}` : ''}`).join('; ')}${more}`);
+  }
+  if (o.drops) {
+    const named = o.drops.names || [];
+    out.push(named.length && named.length === o.drops.n ? `Drops from ${named.join(', ')}` : `Drops from ${n(o.drops.n)} kinds of creatures`);
+  }
+  if (o.quest) out.push('Quest reward');
+  if (o.container) out.push('Found in containers');
+  return out.join(' · ');
+}
+
 /** Full standalone HTML document. */
 export function guideHtml(plan, meta) {
   const { start, target, unreach, rows, shop, t } = guideParts(plan, meta);
@@ -156,7 +175,7 @@ export function guideHtml(plan, meta) {
     const regs = (s.reagents || []).map((g) => `${n(g.count)}× ${item(g.item_id, g.name, g.quality)}`).join(', ');
     const made = s.num_created > 1 ? ` <span class="muted">(makes ${n(s.num_created)})</span>` : '';
     const buyRecipe = isNum(s.recipe_item) ? ' <span class="warn">(recipe must be bought)</span>' : '';
-    const unsure = s.source_unsure ? ' <span class="warn">(source unsure – check your trainer)</span>' : '';
+    const unsure = s.source_unsure ? ' <span class="warn">(source unknown – check your trainer)</span>' : '';
     const cd = cdText(s.cooldown_h) ? ` <span class="warn">(${esc(cdText(s.cooldown_h))} cooldown)</span>` : '';
     const de = deNote(s) ? ` <span class="muted">${esc(deNote(s).trim())}</span>` : '';
     return `<tr><td class="ck"><i></i></td><td class="skill">${esc(s.from)}–${esc(s.to)}</td>
@@ -182,7 +201,7 @@ export function guideHtml(plan, meta) {
 </div>
 <div class="page">
   <h1>${esc(title)}</h1>
-  <p class="sub">Generated ${esc(meta.dateText)} · prices: ${esc(meta.priceText)} · ${esc(meta.recoverText)}${meta.sources === 'all' ? ' · includes recipes bought from the AH' : ' · trainer recipes only'}</p>
+  <p class="sub">Generated ${esc(meta.dateText)} · prices: ${esc(meta.priceText)} · ${esc(meta.recoverText)}${meta.sources === 'all' ? ' · includes bought recipes' : ' · trainer recipes only'}</p>
   <div class="sum">
     <div><span>Total cost</span><b>${gold(t.cost)}</b></div>
     <div><span>Recovered</span><b>${gold(t.recover)}</b></div>
@@ -197,7 +216,7 @@ export function guideHtml(plan, meta) {
   <tbody>${shop.map((r) => `<tr><td class="ck"><i></i></td><td>${item(r.item_id, r.name, r.quality)}</td><td class="r">${n(r.need)}</td><td class="r hide-sm">${gold(r.unit_price)}</td><td>${srcText(r.source)}</td><td class="r">${gold(r.total)}</td></tr>`).join('')}</tbody>
   <tfoot><tr class="foot"><td></td><td colspan="4">Total to buy</td><td class="r">${gold(shopTotal)}</td></tr></tfoot></table>
 
-  ${recipes.length ? `<h2>Recipes to buy</h2><table><tbody>${recipes.slice().sort((a, b) => (a.skill ?? 0) - (b.skill ?? 0)).map((r) => `<tr><td class="ck"><i></i></td><td>${item(r.item_id, r.name, r.quality)}${r.recipe_name ? ` <span class="muted">– teaches ${esc(r.recipe_name)}</span>` : ''}</td><td class="r">${isNum(r.skill) ? `skill ${r.skill}` : ''}</td><td class="r">${gold(r.price)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${recipes.length ? `<h2>Recipes to buy</h2><table><tbody>${recipes.slice().sort((a, b) => (a.skill ?? 0) - (b.skill ?? 0)).map((r) => `<tr><td class="ck"><i></i></td><td>${item(r.item_id, r.name, r.quality)}${r.recipe_name ? ` <span class="muted">– teaches ${esc(r.recipe_name)}</span>` : ''}${originText(r.origin) ? `<div class="regs">${esc(originText(r.origin))}</div>` : ''}</td><td class="r">${isNum(r.skill) ? `skill ${r.skill}` : ''}</td><td class="r">${gold(r.price)}</td></tr>`).join('')}</tbody></table>` : ''}
 
   <h2>Steps</h2>
   <table><thead><tr><th class="ck"></th><th>Skill</th><th>Craft</th><th class="r hide-sm">Cost</th><th class="r">Net</th></tr></thead>

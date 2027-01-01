@@ -84,6 +84,11 @@ price, discount and recipe info. Stats come from the Classic Era client tables (
 `Polestar_ItemDB` (`Forever.lua` wins) and the game's hotfix cache. Custom Forever items without data show a short
 tooltip. Icons are loaded from wow.zamimg.com.
 
+## Recipe sources
+The web version shows who sells or drops a recipe (Leveling Guide, *Recipes to buy*). That data comes from
+[QuestieDB](https://github.com/Questie/QuestieDB), the database of the Questie addon and the work of its many
+contributors. The server reads it from GitHub once a week; it is not part of AH Tool. `AHTOOL_QUESTIE=off` turns it off.
+
 ## Files
 - `config.json` – your local settings (not in git; start from `config.example.json`): path to `Auctionator.lua`, port, deal threshold (`deal_threshold`), AH cut.
 - `data/ah.db` – all history. Back this up if you want to keep your data.
